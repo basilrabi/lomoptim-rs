@@ -1,3 +1,5 @@
+mod block_button;
+
 use adw::{
     Application,
     ApplicationWindow,
@@ -9,6 +11,7 @@ use adw::{
     ViewSwitcher,
     WindowTitle
 };
+use block_button::BlockButton;
 use gtk::{
     Adjustment,
     Box,
@@ -34,8 +37,11 @@ const TITLE : &str = "LoMOptim";
 
 fn build_ui(app: &Application) {
     let spacer_p1_file_v_pixels = 6;
-
     let view_stack = ViewStack::new();
+
+    let button_content = ButtonContent::builder().icon_name("task-due-symbolic").label("Initialize Block Model").build();
+    let block = BlockButton::new();
+    block.set_child(Some(&button_content));
 
     let box_p1 = Box::builder().margin_bottom(12).margin_end(12).margin_start(12).margin_top(12).orientation(Orientation::Horizontal).spacing(12).build();
     let spacer_p1_v = Box::builder().hexpand(true).build();
