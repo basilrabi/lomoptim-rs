@@ -4,6 +4,7 @@ use gtk::{
         self,
         Object,
     },
+    prelude::*,
     subclass::prelude::*,
 };
 
@@ -17,7 +18,12 @@ impl ObjectSubclass for BlockButtonPrivate {
     type ParentType = gtk::Button;
 }
 
-impl ObjectImpl for BlockButtonPrivate {}
+impl ObjectImpl for BlockButtonPrivate {
+    fn constructed(&self) {
+        self.parent_constructed();
+        self.obj().set_sensitive(false);
+    }
+}
 
 impl WidgetImpl for BlockButtonPrivate {}
 
@@ -30,11 +36,9 @@ glib::wrapper! {
 }
 
 impl BlockButton {
-
     pub fn new() -> Self {
         Object::builder().build()
     }
-
 }
 
 

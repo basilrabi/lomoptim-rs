@@ -39,12 +39,11 @@ fn build_ui(app: &Application) {
     let spacer_p1_file_v_pixels = 6;
     let view_stack = ViewStack::new();
 
-    let button_content = ButtonContent::builder().icon_name("task-due-symbolic").label("Initialize Block Model").build();
-    let block = BlockButton::new();
-    block.set_child(Some(&button_content));
 
-    let box_p1 = Box::builder().margin_bottom(12).margin_end(12).margin_start(12).margin_top(12).orientation(Orientation::Horizontal).spacing(12).build();
-    let spacer_p1_v = Box::builder().hexpand(true).build();
+    let box_p1_top = Box::builder().margin_bottom(12).margin_end(12).margin_start(12).margin_top(12).orientation(Orientation::Horizontal).spacing(12).build();
+
+
+    let spacer_p1_top_v = Box::builder().hexpand(true).build();
     let spacer_p1_file_v1 = Box::builder().margin_bottom(spacer_p1_file_v_pixels).margin_top(spacer_p1_file_v_pixels).orientation(Orientation::Horizontal).build();
     let spacer_p1_file_v2 = Box::builder().margin_bottom(spacer_p1_file_v_pixels).margin_top(spacer_p1_file_v_pixels).orientation(Orientation::Horizontal).build();
     let spacer_p1_file_v3 = Box::builder().margin_bottom(spacer_p1_file_v_pixels).margin_top(spacer_p1_file_v_pixels).orientation(Orientation::Horizontal).build();
@@ -74,9 +73,9 @@ fn build_ui(app: &Application) {
     box_p1_files.append(&lab_file_rock);
     box_p1_files.append(&button_rock);
 
-    let adjustment_x = Adjustment::new(0.5, 0.5, 51.0, 0.5, 1.0, 1.0);
-    let adjustment_y = Adjustment::new(0.5, 0.5, 51.0, 0.5, 1.0, 1.0);
-    let adjustment_z = Adjustment::new(0.5, 0.5, 51.0, 0.5, 1.0, 1.0);
+    let adjustment_x = Adjustment::new(10.0, 0.5, 51.0, 0.5, 1.0, 1.0);
+    let adjustment_y = Adjustment::new(10.0, 0.5, 51.0, 0.5, 1.0, 1.0);
+    let adjustment_z = Adjustment::new(3.0, 0.5, 51.0, 0.5, 1.0, 1.0);
     let box_p1_dim = Box::builder().margin_bottom(12).margin_end(12).margin_top(12).orientation(Orientation::Vertical).spacing(12).build();
     let lab_dim = Label::builder().label("<b>Block Size (m)</b>").use_markup(true).build();
     let dim_box = ListBox::new();
@@ -88,9 +87,21 @@ fn build_ui(app: &Application) {
     dim_box.append(&spin_row_z);
     box_p1_dim.append(&lab_dim);
     box_p1_dim.append(&dim_box);
-    box_p1.append(&box_p1_files);
-    box_p1.append(&spacer_p1_v);
-    box_p1.append(&box_p1_dim);
+
+    box_p1_top.append(&box_p1_files);
+    box_p1_top.append(&spacer_p1_top_v);
+    box_p1_top.append(&box_p1_dim);
+
+    let box_p1_bottom = Box::builder().margin_bottom(12).margin_end(12).margin_start(12).margin_top(12).orientation(Orientation::Vertical).spacing(12).build();
+    let button_content = ButtonContent::builder().icon_name("task-due-symbolic").label("Initialize Block Model").build();
+    let block = BlockButton::new();
+    block.set_child(Some(&button_content));
+    box_p1_bottom.append(&block);
+
+    let box_p1 = Box::builder().orientation(Orientation::Vertical).build();
+    box_p1.append(&box_p1_top);
+    box_p1.append(&box_p1_bottom);
+
     view_stack.add_titled_with_icon(&box_p1, Some("p1"), "Block Model Data", "org.gnome.Boxes-symbolic");
 
     let box_p2 = Label::new(Some("Design Parameters"));
