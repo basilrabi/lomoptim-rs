@@ -1,4 +1,5 @@
 mod block_button;
+mod block_model;
 
 use adw::{
     Application,
@@ -12,6 +13,7 @@ use adw::{
     WindowTitle
 };
 use block_button::BlockButton;
+use block_model::BlockModel;
 use gtk::{
     Adjustment,
     Box,
@@ -30,18 +32,21 @@ use gtk::{
     ListBox,
     Orientation,
 };
+use std::sync::{
+    Arc,
+    Mutex,
+};
 
 const APP_ID: &str = "org.gtk_rs.lomoptim";
 const SUB_TITLE: &str = "Life of Mine Optimizer";
 const TITLE : &str = "LoMOptim";
 
 fn build_ui(app: &Application) {
+    let block_model = Arc::new(Mutex::new(BlockModel::new()));
     let spacer_p1_file_v_pixels = 6;
     let view_stack = ViewStack::new();
 
-
     let box_p1_top = Box::builder().margin_bottom(12).margin_end(12).margin_start(12).margin_top(12).orientation(Orientation::Horizontal).spacing(12).build();
-
 
     let spacer_p1_top_v = Box::builder().hexpand(true).build();
     let spacer_p1_file_v1 = Box::builder().margin_bottom(spacer_p1_file_v_pixels).margin_top(spacer_p1_file_v_pixels).orientation(Orientation::Horizontal).build();
@@ -203,6 +208,48 @@ fn build_ui(app: &Application) {
                     }
                 }
             });
+        }
+    ));
+    lab_file_block.connect_notify_local(Some("label"), glib::clone!(
+        #[strong]
+        block,
+        #[strong]
+        block_model,
+        move | label, _ | {
+            let label = label.text();
+            let mut bm = block_model.lock().unwrap();
+            if label.len() > 4 && &label[label.len() - 4..] == ".csv" {
+                bm.set_file_block(label.to_string());
+            }
+            block.set_sensitive(bm.with_csv());
+        }
+    ));
+    lab_file_collar.connect_notify_local(Some("label"), glib::clone!(
+        #[strong]
+        block,
+        #[strong]
+        block_model,
+        move | label, _ | {
+            let label = label.text();
+            let mut bm = block_model.lock().unwrap();
+            if label.len() > 4 && &label[label.len() - 4..] == ".csv" {
+                bm.set_file_collar(label.to_string());
+            }
+            block.set_sensitive(bm.with_csv());
+        }
+    ));
+    lab_file_rock.connect_notify_local(Some("label"), glib::clone!(
+        #[strong]
+        block,
+        #[strong]
+        block_model,
+        move | label, _ | {
+            let label = label.text();
+            let mut bm = block_model.lock().unwrap();
+            if label.len() > 4 && &label[label.len() - 4..] == ".csv" {
+                bm.set_file_rock(label.to_string());
+            }
+            block.set_sensitive(bm.with_csv());
         }
     ));
 
