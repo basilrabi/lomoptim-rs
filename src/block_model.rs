@@ -14,16 +14,16 @@ impl BlockModel {
         }
     }
 
-    pub fn set_file_block(&mut self, file: String) {
-        self.file_block = Some(file);
+    pub fn set_file_block(&mut self, file: Option<String>) {
+        self.file_block = file;
     }
 
-    pub fn set_file_collar(&mut self, file: String) {
-        self.file_collar = Some(file);
+    pub fn set_file_collar(&mut self, file: Option<String>) {
+        self.file_collar = file;
     }
 
-    pub fn set_file_rock(&mut self, file: String) {
-        self.file_rock = Some(file);
+    pub fn set_file_rock(&mut self, file: Option<String>) {
+        self.file_rock = file;
     }
 
     pub fn with_csv(&self) -> bool {

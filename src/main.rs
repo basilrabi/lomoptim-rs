@@ -219,7 +219,9 @@ fn build_ui(app: &Application) {
             let label = label.text();
             let mut bm = block_model.lock().unwrap();
             if label.len() > 4 && &label[label.len() - 4..] == ".csv" {
-                bm.set_file_block(label.to_string());
+                bm.set_file_block(Some(label.to_string()));
+            } else {
+                bm.set_file_block(None);
             }
             block.set_sensitive(bm.with_csv());
         }
@@ -233,7 +235,9 @@ fn build_ui(app: &Application) {
             let label = label.text();
             let mut bm = block_model.lock().unwrap();
             if label.len() > 4 && &label[label.len() - 4..] == ".csv" {
-                bm.set_file_collar(label.to_string());
+                bm.set_file_collar(Some(label.to_string()));
+            } else {
+                bm.set_file_collar(None);
             }
             block.set_sensitive(bm.with_csv());
         }
@@ -247,7 +251,9 @@ fn build_ui(app: &Application) {
             let label = label.text();
             let mut bm = block_model.lock().unwrap();
             if label.len() > 4 && &label[label.len() - 4..] == ".csv" {
-                bm.set_file_rock(label.to_string());
+                bm.set_file_rock(Some(label.to_string()));
+            } else {
+                bm.set_file_rock(None);
             }
             block.set_sensitive(bm.with_csv());
         }
