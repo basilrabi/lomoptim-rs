@@ -40,7 +40,7 @@ pub struct BlockModel {
 
 impl BlockModel {
     pub fn new() -> BlockModel {
-        BlockModel{
+        BlockModel {
             bench_height: 0.0,
             bench_slope: 0.0,
             dry_densities: Vec::new(),

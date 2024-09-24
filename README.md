@@ -6,3 +6,5 @@ A strategic mine planning tool implemented in Rust.
 
 - gtk4-devel
 - libadwaita-devel
+- rustfmt
+

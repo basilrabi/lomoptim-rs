@@ -1,9 +1,6 @@
 use gtk::{
     self,
-    glib::{
-        self,
-        Object,
-    },
+    glib::{self, Object},
     prelude::*,
     subclass::prelude::*,
 };
@@ -40,5 +37,3 @@ impl BlockButton {
         Object::builder().build()
     }
 }
-
-
