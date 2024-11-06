@@ -32,7 +32,7 @@ fn build_ui(app: &Application) {
         .spacing(12)
         .build();
 
-    let spacer_p1_top_v = Box::builder().hexpand(true).build();
+    let spacer_p1_top_v = Box::builder().build();
     let spacer_p1_file_v1 = Box::builder()
         .margin_bottom(spacer_p1_file_v_pixels)
         .margin_top(spacer_p1_file_v_pixels)
@@ -48,7 +48,7 @@ fn build_ui(app: &Application) {
         .margin_top(spacer_p1_file_v_pixels)
         .orientation(Orientation::Horizontal)
         .build();
-    let box_p1_files = Box::builder().orientation(Orientation::Vertical).build();
+    let box_p1_files = Box::builder().hexpand(true).orientation(Orientation::Vertical).build();
     let button_content_block = ButtonContent::builder()
         .icon_name("document-open-symbolic")
         .label("Block CSV")
