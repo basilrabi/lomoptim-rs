@@ -56,11 +56,26 @@ fn build_ui(app: &Application) {
     let button_content_collar = ButtonContent::builder()
         .icon_name("document-open-symbolic")
         .label("Collar CSV")
-        .tooltip_markup("<b>Collar Centroid Data in CSV</b>\n• Only column names <tt>id</tt>, <tt>x</tt>, <tt>y</tt>, and <tt>z</tt> are accepted\n• Column <tt>id</tt> must be an integer starting at 1 and in ascending order")
+        .tooltip_markup(
+"<b>Collar Centroid Data in CSV</b>
+Accepted columns:
+<tt>id</tt>\tinteger, starting at 1 in ascending order
+<tt>x</tt>\tnumeric, easting
+<tt>y</tt>\tnumeric, northing
+<tt>z</tt>\tnumeric, elevation"
+        )
         .build();
     let button_content_rock = ButtonContent::builder()
         .icon_name("document-open-symbolic")
         .label("Rock CSV")
+        .tooltip_markup(
+"<b>Rock Type Data in CSV</b>
+Accepted columns:
+<tt>name</tt>\t\t\ttext
+<tt>description</tt>\ttext
+<tt>density_wet</tt>\tnumeric, wet ton/m³
+<tt>density_dry</tt>\tnumeric, dry ton/m³"
+        )
         .build();
     let button_block = Button::builder().child(&button_content_block).build();
     let button_collar = Button::builder().child(&button_content_collar).build();
