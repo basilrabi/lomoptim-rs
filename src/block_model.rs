@@ -1,44 +1,47 @@
-use std::sync::Arc;
+use tokio_postgres::{Client, NoTls};
 
 // A discrete volume of a mining block with an assumed homogeneous characteristic
 pub struct Block {
-    // Volume fractions of each rock type
-    component_fractions: Vec<f64>,
+    // Primary key used in the database
+    id: i64,
+
+    // Dry weights of each rock type in the block
+    dmt_lim: f64,
+    dmt_rck: f64,
+    dmt_sap: f64,
 
     // Elemental constituents of each rock type.
-    // The outer vector represents the rock type.
-    // The inner vector represents the elemental constituent percentages.
-    chemical_compositions: Vec<Vec<f64>>,
+    fe_lim: f64,
+    fe_rck: f64,
+    fe_sap: f64,
+    mg_lim: f64,
+    mg_rck: f64,
+    mg_sap: f64,
+    ni_lim: f64,
+    ni_rck: f64,
+    ni_sap: f64,
 
-    // Cost in PhP/wmt of each rock type if mined as product.
-    mining_costs: Vec<f64>,
+    // Over-all economic value of the block in Philippine Peso
+    value: f64,
 
-    // Revenue of each rock type if sold as product
-    revenues: Vec<f64>,
-
-    // Cost in PhP/wmt of each rock type if treated as waste.
-    // This is usually lower than mining costs since it does not undergo any beneficiation process.
-    waste_costs: Vec<f64>,
+    // Wet weights of each rock type in the block
+    wmt_lim: f64,
+    wmt_rck: f64,
+    wmt_sap: f64,
 }
 
 // A 3D representation of a mineral reserve
 pub struct BlockModel {
-    // Maximum allowable height of bench
-    bench_height: f64,
+    blocks: Vec<Block>,
 
-    // Angle of bench in degrees (0, 90)
-    bench_slope: f64,
-
-    // Densities per rock type in dry tons per cubic meter
-    dry_densities: Vec<f64>,
-
-    // Valid elemental constituents of all Blocks
-    elemental_constituents: Vec<String>,
-
-    // Source of block model CSV files
-    file_block: Option<String>,
-    file_collar: Option<String>,
-    file_rock: Option<String>,
+    // Source of block model data
+    db_client: Option<Client>,
+    db_host: Option<String>,
+    db_name: Option<String>,
+    db_password: Option<String>,
+    db_schema: Option<String>,
+    db_table: Option<String>,
+    db_user: Option<String>,
 
     // Is the block model data successfully imported?
     initialized: bool,
@@ -46,86 +49,114 @@ pub struct BlockModel {
     // Required annual production per rock type in wet metric ton
     minimum_production: Vec<f64>,
 
-    // Mining areas with homogeneous dimension withon the Block Model
-    mining_areas: Vec<Arc<MiningArea>>,
-
     // Annual extraction limit in wet metric tons
     mining_limit: f64,
 
-    // Moisture content assumption of each rock type in percentage
-    moisture: Vec<f64>,
-
-    // Rock classifications. Each type has distinct physio-chemical characteristics.
-    rock_types: Vec<String>,
-
-    // Block dimension in meters
-    size_x: f64,
-    size_y: f64,
-    size_z: f64,
+    // Annual production limit
+    production_limit: f64,
 }
 
 impl BlockModel {
-    pub fn new() -> BlockModel {
-        BlockModel {
-            bench_height: 0.0,
-            bench_slope: 0.0,
-            dry_densities: Vec::new(),
-            elemental_constituents: Vec::new(),
-            file_block: None,
-            file_collar: None,
-            file_rock: None,
-            initialized: false,
-            minimum_production: Vec::new(),
-            mining_areas: Vec::new(),
-            mining_limit: 0.0,
-            moisture: Vec::new(),
-            rock_types: Vec::new(),
-            size_x: 0.0,
-            size_y: 0.0,
-            size_z: 0.0,
+    pub async fn connect(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if let Some(con_str) = self.connection_params() {
+            let (client, connection) = tokio_postgres::connect(con_str.as_str(), NoTls).await?;
+            tokio::spawn(async move {
+                if let Err(e) = connection.await {
+                    eprintln!("Connection error: {}", e);
+                }
+            });
+            self.db_client = Some(client);
+            Ok(())
+        } else {
+            Err("Empty connection string.".into())
         }
     }
 
-    pub fn set_file_block(&mut self, file: Option<String>) {
-        self.file_block = file;
-    }
-
-    pub fn set_file_collar(&mut self, file: Option<String>) {
-        self.file_collar = file;
-    }
-
-    pub fn set_file_rock(&mut self, file: Option<String>) {
-        self.file_rock = file;
-    }
-
-    pub fn with_csv(&self) -> bool {
-        if let Some(_) = self.file_block {
-            if let Some(_) = self.file_collar {
-                if let Some(_) = self.file_rock {
-                    true
+    pub fn connection_params(&self) -> Option<String> {
+        if let Some(db_host) = &self.db_host {
+            if let Some(db_name) = &self.db_name {
+                if let Some(db_user) = &self.db_user {
+                    if let Some(db_password) = &self.db_password {
+                        Some(format!(
+                            "postgres://{}:{}@{}/{}",
+                            db_user, db_password, db_host, db_name
+                        ))
+                    } else {
+                        None
+                    }
                 } else {
-                    false
+                    None
                 }
             } else {
-                false
+                None
             }
         } else {
-            false
+            None
         }
     }
-}
 
-// A 2D area within a BlockModel
-struct MiningArea {
-    // Adjacent mining areas which are needed to be at the elevation required prior to the
-    // extraction of Self
-    adjacent_areas: Vec<Arc<MiningArea>>,
+    pub fn new() -> BlockModel {
+        BlockModel {
+            blocks: Vec::new(),
+            db_client: None,
+            db_host: None,
+            db_name: None,
+            db_password: None,
+            db_schema: None,
+            db_table: None,
+            db_user: None,
+            initialized: false,
+            minimum_production: Vec::new(),
+            mining_limit: 0.0,
+            production_limit: 0.0,
+        }
+    }
 
-    // Blocks within the mining area with homogeneous dimension
-    blocks: Vec<Arc<Block>>,
+    pub fn set_db_host(&mut self, text: String) {
+        if text != "".to_string() {
+            self.db_host = Some(text);
+        } else {
+            self.db_host = None;
+        }
+    }
 
-    // Collar coordinates
-    x: f64,
-    y: f64,
-    z: f64,
+    pub fn set_db_name(&mut self, text: String) {
+        if text != "".to_string() {
+            self.db_name = Some(text);
+        } else {
+            self.db_name = None;
+        }
+    }
+
+    pub fn set_db_password(&mut self, text: String) {
+        if text != "".to_string() {
+            self.db_password = Some(text);
+        } else {
+            self.db_password = None;
+        }
+    }
+
+    pub fn set_db_schema(&mut self, text: String) {
+        if text != "".to_string() {
+            self.db_schema = Some(text);
+        } else {
+            self.db_schema = None;
+        }
+    }
+
+    pub fn set_db_table(&mut self, text: String) {
+        if text != "".to_string() {
+            self.db_table = Some(text);
+        } else {
+            self.db_table = Some(text);
+        }
+    }
+
+    pub fn set_db_user(&mut self, text: String) {
+        if text != "".to_string() {
+            self.db_user = Some(text);
+        } else {
+            self.db_user = Some(text);
+        }
+    }
 }

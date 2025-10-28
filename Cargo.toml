@@ -6,3 +6,5 @@ edition = "2021"
 [dependencies]
 adw = { version = "0.8.0", package = "libadwaita", features = ["v1_8"] }
 gtk = { version = "0.10.1", package = "gtk4", features = ["v4_20"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
+tokio-postgres = "0.7"
