@@ -61,6 +61,8 @@ fn build_ui(app: &Application) {
 
     button_db.connect_clicked(glib::clone!(
         #[weak]
+        buttoncontent_db,
+        #[weak]
         db_host,
         #[weak]
         db_name,
@@ -85,9 +87,13 @@ fn build_ui(app: &Application) {
             }
             MainContext::default().spawn_local(async move {
                 match bm_clone.borrow_mut().connect().await {
-                    Ok(_) => println!("Connection Successful"),
+                    Ok(_) => {
+                        println!("Connection Successful");
+                        buttoncontent_db.set_icon_name("checkbox-checked-symbolic");
+                    },
                     Err(e) => {
                         eprintln!("Connection faild: {}", e.to_string());
+                        buttoncontent_db.set_icon_name("task-due-symbolic");
                         if let Some(source) = e.source() {
                             eprintln!("Cause: {}", source);
                         }
