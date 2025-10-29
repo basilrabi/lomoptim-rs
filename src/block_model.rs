@@ -1,3 +1,4 @@
+use std::error::Error;
 use tokio_postgres::{Client, NoTls};
 
 // A discrete volume of a mining block with an assumed homogeneous characteristic
@@ -57,7 +58,7 @@ pub struct BlockModel {
 }
 
 impl BlockModel {
-    pub async fn connect(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+    pub async fn connect(&mut self) -> Result<(), Box<dyn Error>> {
         if let Some(con_str) = self.connection_params() {
             let (client, connection) = tokio_postgres::connect(con_str.as_str(), NoTls).await?;
             tokio::spawn(async move {
@@ -69,6 +70,14 @@ impl BlockModel {
             Ok(())
         } else {
             Err("Empty connection string.".into())
+        }
+    }
+
+    pub async fn initialize_blockmodel(&mut self) -> Result<(), Box<dyn Error>> {
+        if let Some(table) = &self.db_table {
+            Ok(())
+        } else {
+            Err("Table name is empty.".into())
         }
     }
 
@@ -148,7 +157,7 @@ impl BlockModel {
         if text != "".to_string() {
             self.db_table = Some(text);
         } else {
-            self.db_table = Some(text);
+            self.db_table = None;
         }
     }
 
@@ -156,7 +165,7 @@ impl BlockModel {
         if text != "".to_string() {
             self.db_user = Some(text);
         } else {
-            self.db_user = Some(text);
+            self.db_user = None;
         }
     }
 }

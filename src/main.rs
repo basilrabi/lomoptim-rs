@@ -17,8 +17,14 @@ const TITLE: &str = "LOMOPTIM";
 
 fn build_ui(app: &Application) {
     let block_model = Rc::new(RefCell::new(BlockModel::new()));
+    let block_model_clone = Rc::clone(&block_model);
     let box_page_block_model = Box::builder().orientation(Orientation::Vertical).build();
+    let button_bm = Button::new();
     let button_db = Button::new();
+    let buttoncontent_bm = ButtonContent::builder()
+        .icon_name("task-due-symbolic")
+        .label("Initialize Block Model")
+        .build();
     let buttoncontent_db = ButtonContent::builder()
         .icon_name("task-due-symbolic")
         .label("Initialize DB Connection")
@@ -40,6 +46,9 @@ fn build_ui(app: &Application) {
 
     box_page_block_model.append(&db_box);
     box_page_block_model.append(&button_db);
+    box_page_block_model.append(&button_bm);
+    button_bm.set_child(Some(&buttoncontent_bm));
+    button_bm.set_visible(false);
     button_db.set_child(Some(&buttoncontent_db));
     db_box.append(&db_host);
     db_box.append(&db_user);
@@ -61,7 +70,51 @@ fn build_ui(app: &Application) {
     );
     window.set_content(Some(&toast_overlay));
 
+    button_bm.connect_clicked(glib::clone!(
+        #[weak]
+        button_db,
+        #[weak]
+        buttoncontent_bm,
+        #[weak]
+        db_schema,
+        #[weak]
+        db_table,
+        #[weak]
+        toast_overlay,
+        move |_| {
+            let bm_clone = Rc::clone(&block_model);
+            {
+                let mut bm = bm_clone.borrow_mut();
+                bm.set_db_schema(db_schema.text().to_string());
+                bm.set_db_table(db_table.text().to_string());
+            }
+            MainContext::default().spawn_local(async move {
+                match bm_clone.borrow_mut().initialize_blockmodel().await {
+                    Ok(_) => {
+                        buttoncontent_bm.set_icon_name("checkbox-checked-symbolic");
+                        toast_overlay.add_toast(Toast::new("Block Model initialized."));
+                    }
+                    Err(e) => {
+                        buttoncontent_bm.set_icon_name("task-due-symbolic");
+                        if let Some(source) = e.source() {
+                            toast_overlay.add_toast(Toast::new(
+                                format!("Block Model import failed: {}", source).as_str(),
+                            ));
+                        } else {
+                            toast_overlay.add_toast(Toast::new(
+                                format!("Block Model import failed: {}", e.to_string()).as_str(),
+                            ));
+                        }
+                    }
+                }
+            });
+        }
+    ));
     button_db.connect_clicked(glib::clone!(
+        #[weak]
+        button_bm,
+        #[weak]
+        buttoncontent_bm,
         #[weak]
         buttoncontent_db,
         #[weak]
@@ -79,7 +132,8 @@ fn build_ui(app: &Application) {
         #[weak]
         toast_overlay,
         move |_| {
-            let bm_clone = Rc::clone(&block_model);
+            buttoncontent_bm.set_icon_name("task-due-symbolic");
+            let bm_clone = Rc::clone(&block_model_clone);
             {
                 let mut bm = bm_clone.borrow_mut();
                 bm.set_db_host(db_host.text().to_string());
@@ -92,18 +146,20 @@ fn build_ui(app: &Application) {
             MainContext::default().spawn_local(async move {
                 match bm_clone.borrow_mut().connect().await {
                     Ok(_) => {
-                        toast_overlay.add_toast(Toast::new("Connection Successful"));
+                        button_bm.set_visible(true);
                         buttoncontent_db.set_icon_name("checkbox-checked-symbolic");
+                        toast_overlay.add_toast(Toast::new("Connection Successful"));
                     }
                     Err(e) => {
+                        button_bm.set_visible(false);
                         buttoncontent_db.set_icon_name("task-due-symbolic");
                         if let Some(source) = e.source() {
                             toast_overlay.add_toast(Toast::new(
-                                format!("Connection failed: {}", source).as_str(),
+                                format!("Connection Failed: {}", source).as_str(),
                             ));
                         } else {
                             toast_overlay.add_toast(Toast::new(
-                                format!("Connection failed: {}", e.to_string()).as_str(),
+                                format!("Connection Failed: {}", e.to_string()).as_str(),
                             ));
                         }
                     }
