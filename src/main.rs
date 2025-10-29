@@ -1,8 +1,8 @@
 mod block_model;
 
 use adw::{
-    Application, ApplicationWindow, ButtonContent, EntryRow, HeaderBar, PasswordEntryRow,
-    ViewStack, ViewSwitcher, WindowTitle, prelude::*,
+    Application, ApplicationWindow, ButtonContent, EntryRow, HeaderBar, PasswordEntryRow, Toast,
+    ToastOverlay, ViewStack, ViewSwitcher, WindowTitle, prelude::*,
 };
 use block_model::BlockModel;
 use gtk::{
@@ -34,6 +34,7 @@ fn build_ui(app: &Application) {
     let header_bar = HeaderBar::new();
     let switcher = ViewSwitcher::new();
     let title = WindowTitle::new(TITLE, SUB_TITLE);
+    let toast_overlay = ToastOverlay::new();
     let view_stack = ViewStack::new();
     let window = ApplicationWindow::new(app);
 
@@ -51,13 +52,14 @@ fn build_ui(app: &Application) {
     g_box.append(&header_bar);
     g_box.append(&view_stack);
     switcher.set_stack(Some(&view_stack));
+    toast_overlay.set_child(Some(&g_box));
     view_stack.add_titled_with_icon(
         &box_page_block_model,
         Some("page1"),
         "Block Model Database",
         "org.gnome.Boxes-symbolic",
     );
-    window.set_content(Some(&g_box));
+    window.set_content(Some(&toast_overlay));
 
     button_db.connect_clicked(glib::clone!(
         #[weak]
@@ -74,6 +76,8 @@ fn build_ui(app: &Application) {
         db_table,
         #[weak]
         db_user,
+        #[weak]
+        toast_overlay,
         move |_| {
             let bm_clone = Rc::clone(&block_model);
             {
@@ -88,14 +92,19 @@ fn build_ui(app: &Application) {
             MainContext::default().spawn_local(async move {
                 match bm_clone.borrow_mut().connect().await {
                     Ok(_) => {
-                        println!("Connection Successful");
+                        toast_overlay.add_toast(Toast::new("Connection Successful"));
                         buttoncontent_db.set_icon_name("checkbox-checked-symbolic");
-                    },
+                    }
                     Err(e) => {
-                        eprintln!("Connection faild: {}", e.to_string());
                         buttoncontent_db.set_icon_name("task-due-symbolic");
                         if let Some(source) = e.source() {
-                            eprintln!("Cause: {}", source);
+                            toast_overlay.add_toast(Toast::new(
+                                format!("Connection failed: {}", source).as_str(),
+                            ));
+                        } else {
+                            toast_overlay.add_toast(Toast::new(
+                                format!("Connection failed: {}", e.to_string()).as_str(),
+                            ));
                         }
                     }
                 }
