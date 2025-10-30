@@ -4,7 +4,7 @@ use tokio_postgres::{Client, NoTls};
 // A discrete volume of a mining block with an assumed homogeneous characteristic
 pub struct Block {
     // Primary key used in the database
-    id: i64,
+    id: i32,
 
     // Dry weights of each rock type in the block
     dmt_lim: f64,
@@ -12,23 +12,10 @@ pub struct Block {
     dmt_sap: f64,
 
     // Elemental constituents of each rock type.
-    fe_lim: f64,
-    fe_rck: f64,
-    fe_sap: f64,
-    mg_lim: f64,
-    mg_rck: f64,
-    mg_sap: f64,
-    ni_lim: f64,
-    ni_rck: f64,
-    ni_sap: f64,
-
+    lim_ni: f64,
+    sap_ni: f64,
     // Over-all economic value of the block in Philippine Peso
-    value: f64,
-
-    // Wet weights of each rock type in the block
-    wmt_lim: f64,
-    wmt_rck: f64,
-    wmt_sap: f64,
+    //value: f64,
 }
 
 // A 3D representation of a mineral reserve
@@ -75,7 +62,38 @@ impl BlockModel {
 
     pub async fn initialize_blockmodel(&mut self) -> Result<(), Box<dyn Error>> {
         if let Some(table) = &self.db_table {
-            Ok(())
+            if let Some(client) = &self.db_client {
+                let sql = format!(
+                    "
+                        select
+                            id::integer,
+                            coalesce(dmt_lim, 0)::float8 dmt_lim,
+                            coalesce(dmt_rck, 0)::float8 dmt_rck,
+                            coalesce(dmt_sap, 0)::float8 dmt_sap,
+                            coalesce(lim_ni, 0)::float8 lim_ni,
+                            coalesce(sap_ni, 0)::float8 sap_ni
+                        from \"{}\".\"{}\"
+                    ",
+                    &self.get_schema(),
+                    table
+                );
+                let rows = client.query(sql.as_str(), &[]).await?;
+                let _ = self.blocks.clear();
+                for row in rows {
+                    let block = Block {
+                        id: row.get("id"),
+                        dmt_lim: row.get("dmt_lim"),
+                        dmt_rck: row.get("dmt_rck"),
+                        dmt_sap: row.get("dmt_sap"),
+                        lim_ni: row.get("lim_ni"),
+                        sap_ni: row.get("sap_ni"),
+                    };
+                    self.blocks.push(block);
+                }
+                Ok(())
+            } else {
+                Err("No database connection established.".into())
+            }
         } else {
             Err("Table name is empty.".into())
         }
@@ -101,6 +119,14 @@ impl BlockModel {
             }
         } else {
             None
+        }
+    }
+
+    pub fn get_schema(&self) -> String {
+        if let Some(schema) = &self.db_schema {
+            schema.to_string()
+        } else {
+            "public".to_string()
         }
     }
 
