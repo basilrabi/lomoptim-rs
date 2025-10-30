@@ -1,8 +1,8 @@
 mod block_model;
 
 use adw::{
-    Application, ApplicationWindow, ButtonContent, EntryRow, HeaderBar, PasswordEntryRow, Spinner, Toast,
-    ToastOverlay, ViewStack, ViewSwitcher, WindowTitle, prelude::*,
+    Application, ApplicationWindow, ButtonContent, EntryRow, HeaderBar, PasswordEntryRow, Spinner,
+    Toast, ToastOverlay, ViewStack, ViewSwitcher, WindowTitle, prelude::*,
 };
 use block_model::BlockModel;
 use gtk::{
@@ -72,8 +72,6 @@ fn build_ui(app: &Application) {
 
     button_bm.connect_clicked(glib::clone!(
         #[weak]
-        button_db,
-        #[weak]
         buttoncontent_bm,
         #[weak]
         db_schema,
@@ -89,7 +87,10 @@ fn build_ui(app: &Application) {
                 bm.set_db_table(db_table.text().to_string());
             }
             let spinner = Spinner::new();
-            let spin_box = Box::builder().orientation(Orientation::Horizontal).spacing(12).build();
+            let spin_box = Box::builder()
+                .orientation(Orientation::Horizontal)
+                .spacing(12)
+                .build();
             let spin_label = Label::new(Some("Importing block model..."));
             spin_box.append(&spinner);
             spin_box.append(&spin_label);

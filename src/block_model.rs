@@ -61,10 +61,25 @@ impl BlockModel {
     }
 
     pub async fn initialize_blockmodel(&mut self) -> Result<(), Box<dyn Error>> {
+        let _ = self.blocks.clear();
         if let Some(table) = &self.db_table {
             if let Some(client) = &self.db_client {
-                let sql = format!(
+                let mut sql = format!(
                     "
+                    select
+                        max(id)::integer max_id,
+                        count(*)::integer row_count
+                    from \"{}\".\"{}\"
+                    ",
+                    &self.get_schema(),
+                    table
+                );
+                let mut rows = client.query(sql.as_str(), &[]).await?;
+                let max_id: i32 = rows[0].get("max_id");
+                let row_count: i32 = rows[0].get("row_count");
+                if max_id == row_count {
+                    sql = format!(
+                        "
                         select
                             id::integer,
                             coalesce(dmt_lim, 0)::float8 dmt_lim,
@@ -73,24 +88,27 @@ impl BlockModel {
                             coalesce(lim_ni, 0)::float8 lim_ni,
                             coalesce(sap_ni, 0)::float8 sap_ni
                         from \"{}\".\"{}\"
-                    ",
-                    &self.get_schema(),
-                    table
-                );
-                let rows = client.query(sql.as_str(), &[]).await?;
-                let _ = self.blocks.clear();
-                for row in rows {
-                    let block = Block {
-                        id: row.get("id"),
-                        dmt_lim: row.get("dmt_lim"),
-                        dmt_rck: row.get("dmt_rck"),
-                        dmt_sap: row.get("dmt_sap"),
-                        lim_ni: row.get("lim_ni"),
-                        sap_ni: row.get("sap_ni"),
-                    };
-                    self.blocks.push(block);
+                        order by id
+                        ",
+                        &self.get_schema(),
+                        table
+                    );
+                    rows = client.query(sql.as_str(), &[]).await?;
+                    for row in rows {
+                        let block = Block {
+                            id: row.get("id"),
+                            dmt_lim: row.get("dmt_lim"),
+                            dmt_rck: row.get("dmt_rck"),
+                            dmt_sap: row.get("dmt_sap"),
+                            lim_ni: row.get("lim_ni"),
+                            sap_ni: row.get("sap_ni"),
+                        };
+                        self.blocks.push(block);
+                    }
+                    Ok(())
+                } else {
+                    Err("Column id must have no skips.".into())
                 }
-                Ok(())
             } else {
                 Err("No database connection established.".into())
             }
