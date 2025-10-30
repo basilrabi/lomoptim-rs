@@ -1,12 +1,12 @@
 mod block_model;
 
 use adw::{
-    Application, ApplicationWindow, ButtonContent, EntryRow, HeaderBar, PasswordEntryRow, Toast,
+    Application, ApplicationWindow, ButtonContent, EntryRow, HeaderBar, PasswordEntryRow, Spinner, Toast,
     ToastOverlay, ViewStack, ViewSwitcher, WindowTitle, prelude::*,
 };
 use block_model::BlockModel;
 use gtk::{
-    Box, Button, ListBox, Orientation,
+    Box, Button, Label, ListBox, Orientation,
     glib::{self, ExitCode, MainContext},
 };
 use std::{cell::RefCell, rc::Rc};
@@ -88,14 +88,23 @@ fn build_ui(app: &Application) {
                 bm.set_db_schema(db_schema.text().to_string());
                 bm.set_db_table(db_table.text().to_string());
             }
+            let spinner = Spinner::new();
+            let spin_box = Box::builder().orientation(Orientation::Horizontal).spacing(12).build();
+            let spin_label = Label::new(Some("Importing block model..."));
+            spin_box.append(&spinner);
+            spin_box.append(&spin_label);
+            let spin_toast = Toast::builder().custom_title(&spin_box).timeout(0).build();
+            toast_overlay.add_toast(spin_toast);
             MainContext::default().spawn_local(async move {
                 match bm_clone.borrow_mut().initialize_blockmodel().await {
                     Ok(_) => {
                         buttoncontent_bm.set_icon_name("checkbox-checked-symbolic");
+                        toast_overlay.dismiss_all();
                         toast_overlay.add_toast(Toast::new("Block Model initialized."));
                     }
                     Err(e) => {
                         buttoncontent_bm.set_icon_name("task-due-symbolic");
+                        toast_overlay.dismiss_all();
                         if let Some(source) = e.source() {
                             toast_overlay.add_toast(Toast::new(
                                 format!("Block Model import failed: {}", source).as_str(),
