@@ -1,10 +1,17 @@
-use std::error::Error;
+use std::{
+    cell::RefCell,
+    error::Error,
+    rc::{Rc, Weak},
+};
 use tokio_postgres::{Client, NoTls};
 
 // A discrete volume of a mining block with an assumed homogeneous characteristic
 pub struct Block {
     // Primary key used in the database
     id: i32,
+
+    // Blocks which are required to be excavated first to have a valid mining sequence.
+    dependencies: Vec<Weak<RefCell<Block>>>,
 
     // Dry weights of each rock type in the block
     dmt_lim: f64,
@@ -20,7 +27,7 @@ pub struct Block {
 
 // A 3D representation of a mineral reserve
 pub struct BlockModel {
-    blocks: Vec<Block>,
+    blocks: Vec<Rc<RefCell<Block>>>,
 
     // Source of block model data
     db_client: Option<Client>,
@@ -30,9 +37,6 @@ pub struct BlockModel {
     db_schema: Option<String>,
     db_table: Option<String>,
     db_user: Option<String>,
-
-    // Is the block model data successfully imported?
-    initialized: bool,
 
     // Required annual production per rock type in wet metric ton
     minimum_production: Vec<f64>,
@@ -97,13 +101,75 @@ impl BlockModel {
                     for row in rows {
                         let block = Block {
                             id: row.get("id"),
+                            dependencies: Vec::new(),
                             dmt_lim: row.get("dmt_lim"),
                             dmt_rck: row.get("dmt_rck"),
                             dmt_sap: row.get("dmt_sap"),
                             lim_ni: row.get("lim_ni"),
                             sap_ni: row.get("sap_ni"),
                         };
-                        self.blocks.push(block);
+                        self.blocks.push(Rc::new(RefCell::new(block)));
+                    }
+                    sql = format!(
+                        "
+                        select tab_a.id::integer - 1 block_id, above.id::integer - 1 requirement_id
+                        from \"{}\".\"{}\" tab_a
+                        left join lateral (
+                            select id
+                            from \"{}\".\"{}\" tab_b
+                            where tab_a.geom && tab_b.geom
+                                and tab_a.bench < tab_b.bench
+                            order by bench asc
+                            limit 1
+                        ) above on true
+                        where above.id is not null
+                        ",
+                        &self.get_schema(),
+                        table,
+                        &self.get_schema(),
+                        table
+                    );
+                    rows = client.query(sql.as_str(), &[]).await?;
+                    for row in rows {
+                        let block_id: i32 = row.get("block_id");
+                        let req_id: i32 = row.get("requirement_id");
+                        let block: Rc<RefCell<Block>> = Rc::clone(&self.blocks[block_id as usize]);
+                        let requirement: Rc<RefCell<Block>> =
+                            Rc::clone(&self.blocks[req_id as usize]);
+                        block
+                            .borrow_mut()
+                            .dependencies
+                            .push(Rc::downgrade(&requirement));
+                    }
+                    sql = format!(
+                        "
+                        select tab_a.id::integer - 1 block_id, above.id::integer - 1 requirement_id
+                        from \"{}\".\"{}\" tab_a
+                        left join lateral (
+                            select id
+                            from \"{}\".\"{}\" tab_b
+                            where tab_a.geom && tab_b.geom_adjacent
+                                and st_overlaps(tab_a.geom, tab_b.geom_adjacent)
+                                and tab_a.bench + 9 = tab_b.bench
+                        ) above on true
+                        where above.id is not null
+                        ",
+                        &self.get_schema(),
+                        table,
+                        &self.get_schema(),
+                        table
+                    );
+                    rows = client.query(sql.as_str(), &[]).await?;
+                    for row in rows {
+                        let block_id: i32 = row.get("block_id");
+                        let req_id: i32 = row.get("requirement_id");
+                        let block: Rc<RefCell<Block>> = Rc::clone(&self.blocks[block_id as usize]);
+                        let requirement: Rc<RefCell<Block>> =
+                            Rc::clone(&self.blocks[req_id as usize]);
+                        block
+                            .borrow_mut()
+                            .dependencies
+                            .push(Rc::downgrade(&requirement));
                     }
                     Ok(())
                 } else {
@@ -158,7 +224,6 @@ impl BlockModel {
             db_schema: None,
             db_table: None,
             db_user: None,
-            initialized: false,
             minimum_production: Vec::new(),
             mining_limit: 0.0,
             production_limit: 0.0,
