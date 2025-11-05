@@ -128,8 +128,7 @@ impl BlockModel {
                     let block_id = row.get::<&str, i64>("block_id") as usize;
                     let req_id = row.get::<&str, i64>("requirement_id") as usize;
                     let block: Rc<RefCell<Block>> = Rc::clone(&self.blocks[block_id]);
-                    let requirement: Rc<RefCell<Block>> =
-                        Rc::clone(&self.blocks[req_id]);
+                    let requirement: Rc<RefCell<Block>> = Rc::clone(&self.blocks[req_id]);
                     block
                         .borrow_mut()
                         .dependencies
@@ -168,8 +167,7 @@ impl BlockModel {
                     let block_id = row.get::<&str, i64>("block_id") as usize;
                     let req_id = row.get::<&str, i64>("requirement_id") as usize;
                     let block: Rc<RefCell<Block>> = Rc::clone(&self.blocks[block_id]);
-                    let requirement: Rc<RefCell<Block>> =
-                        Rc::clone(&self.blocks[req_id]);
+                    let requirement: Rc<RefCell<Block>> = Rc::clone(&self.blocks[req_id]);
                     block
                         .borrow_mut()
                         .dependencies
@@ -190,8 +188,12 @@ impl BlockModel {
                 if let Some(db_user) = &self.db_user {
                     if let Some(db_password) = &self.db_password {
                         Some(format!(
-                            "postgres://{}:{}@{}/{}",
-                            db_user, db_password, db_host, db_name
+                            "postgres://{}:{}@{}/{}?application_name=lomoptim-{}",
+                            db_user,
+                            db_password,
+                            db_host,
+                            db_name,
+                            whoami::username()
                         ))
                     } else {
                         None
