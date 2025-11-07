@@ -9,6 +9,7 @@ use tokio_postgres::{Client, NoTls};
 pub struct Block {
     // Primary key used in the database
     id: i64,
+    row_id: i64,
 
     // Blocks which are required to be excavated first to have a valid mining sequence.
     dependencies: Vec<Weak<RefCell<Block>>>,
@@ -69,24 +70,104 @@ impl BlockModel {
         if let Some(table) = &self.db_table {
             if let Some(client) = &self.db_client {
                 let mut sql = format!(
+                    "drop table if exists \"{}\".lomoptim_{}",
+                    &self.get_schema(),
+                    whoami::username()
+                );
+                let mut query = client.execute(sql.as_str(), &[]).await?;
+                println!("Cleared temporary table: {}", query);
+                sql = format!(
+                    "
+                    create table \"{}\".lomoptim_{} as
+                    select
+                        row_number() over(order by id) - 1 row_id,
+                        id::bigint,
+                        coalesce(dmt_lim * remaining, 0)::float8 dmt_lim,
+                        coalesce(dmt_rck * remaining, 0)::float8 dmt_rck,
+                        coalesce(dmt_sap * remaining, 0)::float8 dmt_sap,
+                        coalesce(lim_ni, 0)::float8 lim_ni,
+                        coalesce(sap_ni, 0)::float8 sap_ni,
+                        geom,
+                        geom_adjacent,
+                        bench
+                    from \"{}\".\"{}\"
+                    where remaining > 0
+                    ",
+                    &self.get_schema(),
+                    whoami::username(),
+                    &self.get_schema(),
+                    table
+                );
+                query = client.execute(sql.as_str(), &[]).await?;
+                println!("Created temporary table: {}", query);
+                sql = format!(
+                    "create unique index lomoptim_{}_rid on \"{}\".lomoptim_{} (row_id)",
+                    whoami::username(),
+                    &self.get_schema(),
+                    whoami::username()
+                );
+                query = client.execute(sql.as_str(), &[]).await?;
+                println!("Indexed row_id of temporary table: {}", query);
+                sql = format!(
+                    "create unique index lomoptim_{}_idx on \"{}\".lomoptim_{} (id)",
+                    whoami::username(),
+                    &self.get_schema(),
+                    whoami::username()
+                );
+                query = client.execute(sql.as_str(), &[]).await?;
+                println!("Indexed id of temporary table: {}", query);
+                sql = format!(
+                    "create index lomoptim_{}_gix on \"{}\".lomoptim_{} using gist(geom)",
+                    whoami::username(),
+                    &self.get_schema(),
+                    whoami::username()
+                );
+                query = client.execute(sql.as_str(), &[]).await?;
+                println!("Indexed geom of temporary table: {}", query);
+                sql = format!(
+                    "create index lomoptim_{}_gix_area on \"{}\".lomoptim_{} using gist(geom_adjacent)",
+                    whoami::username(),
+                    &self.get_schema(),
+                    whoami::username()
+                );
+                query = client.execute(sql.as_str(), &[]).await?;
+                println!("Indexed geom_area of temporary table: {}", query);
+                sql = format!(
+                    "create index lomoptim_{}_bench on \"{}\".lomoptim_{} (bench)",
+                    whoami::username(),
+                    &self.get_schema(),
+                    whoami::username()
+                );
+                query = client.execute(sql.as_str(), &[]).await?;
+                println!("Indexed bench of temporary table: {}", query);
+                sql = format!(
+                    "vacuum analyze \"{}\".lomoptim_{}",
+                    &self.get_schema(),
+                    whoami::username()
+                );
+                query = client.execute(sql.as_str(), &[]).await?;
+                println!("Performed vacuum analyze on temporary table: {}", query);
+                sql = format!(
                     "
                     select
-                        id::bigint,
-                        coalesce(dmt_lim, 0)::float8 dmt_lim,
-                        coalesce(dmt_rck, 0)::float8 dmt_rck,
-                        coalesce(dmt_sap, 0)::float8 dmt_sap,
-                        coalesce(lim_ni, 0)::float8 lim_ni,
-                        coalesce(sap_ni, 0)::float8 sap_ni
-                    from \"{}\".\"{}\"
+                        id,
+                        row_id,
+                        dmt_lim,
+                        dmt_rck,
+                        dmt_sap,
+                        lim_ni,
+                        sap_ni
+                    from \"{}\".lomoptim_{}
                     order by id
                     ",
                     &self.get_schema(),
-                    table
+                    whoami::username()
                 );
                 let mut rows = client.query(sql.as_str(), &[]).await?;
                 for row in rows {
                     let block = Block {
                         id: row.get("id"),
+                        row_id: row.get("row_id"),
                         dependencies: Vec::new(),
                         dmt_lim: row.get("dmt_lim"),
                         dmt_rck: row.get("dmt_rck"),
@@ -96,32 +177,21 @@ impl BlockModel {
                     };
                     self.blocks.push(Rc::new(RefCell::new(block)));
                 }
+
                 sql = format!(
                     "
-                    with cte_a as (
-                        select
-                            row_number() over(order by id) row_id,
-                            id
-                        from \"{}\".\"{}\"
-                    )
                     select
-                        tab_c.row_id - 1 block_id,
-                        tab_d.row_id - 1 requirement_id
-                    from \"{}\".\"{}\" tab_a,
-                        \"{}\".\"{}\" tab_b,
-                        cte_a tab_c,
-                        cte_a tab_d
+                        tab_a.row_id block_id,
+                        tab_b.row_id requirement_id
+                    from \"{}\".lomoptim_{} tab_a,
+                        \"{}\".lomoptim_{} tab_b
                     where tab_a.geom && tab_b.geom
                         and tab_a.bench + 3 = tab_b.bench
-                        and tab_a.id = tab_c.id
-                        and tab_b.id = tab_d.id
                     ",
                     &self.get_schema(),
-                    table,
+                    whoami::username(),
                     &self.get_schema(),
-                    table,
-                    &self.get_schema(),
-                    table
+                    whoami::username()
                 );
                 rows = client.query(sql.as_str(), &[]).await?;
                 for row in rows {
@@ -136,31 +206,19 @@ impl BlockModel {
                 }
                 sql = format!(
                     "
-                    with cte_a as (
-                        select
-                            row_number() over(order by id) row_id,
-                            id
-                        from \"{}\".\"{}\"
-                    )
                     select
-                        tab_c.row_id - 1 block_id,
-                        tab_d.row_id - 1 requirement_id
-                    from \"{}\".\"{}\" tab_a,
-                        \"{}\".\"{}\" tab_b,
-                        cte_a tab_c,
-                        cte_a tab_d
+                        tab_a.row_id block_id,
+                        tab_b.row_id requirement_id
+                    from \"{}\".lomoptim_{} tab_a,
+                        \"{}\".lomoptim_{} tab_b
                     where tab_a.geom && tab_b.geom_adjacent
                         and st_overlaps(tab_a.geom, tab_b.geom_adjacent)
                         and tab_a.bench + 9 = tab_b.bench
-                        and tab_a.id = tab_c.id
-                        and tab_b.id = tab_d.id
                     ",
                     &self.get_schema(),
-                    table,
+                    whoami::username(),
                     &self.get_schema(),
-                    table,
-                    &self.get_schema(),
-                    table
+                    whoami::username()
                 );
                 rows = client.query(sql.as_str(), &[]).await?;
                 for row in rows {
