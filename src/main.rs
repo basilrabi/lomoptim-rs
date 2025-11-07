@@ -1,4 +1,5 @@
 mod block_model;
+mod dinic;
 
 use adw::{
     Application, ApplicationWindow, ButtonContent, EntryRow, HeaderBar, PasswordEntryRow, Spinner,

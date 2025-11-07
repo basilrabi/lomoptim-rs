@@ -1,3 +1,4 @@
+use crate::dinic::Dinic;
 use std::{
     cell::RefCell,
     error::Error,
@@ -9,7 +10,7 @@ use tokio_postgres::{Client, NoTls};
 pub struct Block {
     // Primary key used in the database
     id: i64,
-    row_id: i64,
+    row_id: usize,
 
     // Blocks which are required to be excavated first to have a valid mining sequence.
     dependencies: Vec<Weak<RefCell<Block>>>,
@@ -22,6 +23,7 @@ pub struct Block {
     // Elemental constituents of each rock type.
     lim_ni: f64,
     sap_ni: f64,
+
     // Over-all economic value of the block in Philippine Peso
     //value: f64,
 }
@@ -39,6 +41,9 @@ pub struct BlockModel {
     db_table: Option<String>,
     db_user: Option<String>,
 
+    // Used for max flow - min cut algorithm
+    graph: Option<Dinic<i64>>,
+
     // Required annual production per rock type in wet metric ton
     minimum_production: Vec<f64>,
 
@@ -50,6 +55,23 @@ pub struct BlockModel {
 }
 
 impl BlockModel {
+    fn initialize_graph(&mut self) -> Result<(), Box<dyn Error>> {
+        let mut graph: Dinic<i64> = Dinic::new(self.blocks.len() + 2);
+        let source = self.blocks.len();
+        let sink = self.blocks.len() + 1;
+        for block in &self.blocks {
+            for dep in &block.borrow().dependencies {
+                if let Some(dep_strong) = dep.upgrade() {
+                    graph.add_edge(block.borrow().row_id, dep_strong.borrow().row_id, i64::MAX);
+                } else {
+                    return Err("Empty dependency pointer".into())
+                }
+            }
+        }
+        self.graph = Some(graph);
+        Ok(())
+    }
+
     pub async fn connect(&mut self) -> Result<(), Box<dyn Error>> {
         if let Some(con_str) = self.connection_params() {
             let (client, connection) = tokio_postgres::connect(con_str.as_str(), NoTls).await?;
@@ -167,7 +189,7 @@ impl BlockModel {
                 for row in rows {
                     let block = Block {
                         id: row.get("id"),
-                        row_id: row.get("row_id"),
+                        row_id: row.get::<&str, i64>("row_id") as usize,
                         dependencies: Vec::new(),
                         dmt_lim: row.get("dmt_lim"),
                         dmt_rck: row.get("dmt_rck"),
@@ -231,6 +253,7 @@ impl BlockModel {
                         .dependencies
                         .push(Rc::downgrade(&requirement));
                 }
+                return self.initialize_graph();
                 Ok(())
             } else {
                 Err("No database connection established.".into())
@@ -285,6 +308,7 @@ impl BlockModel {
             db_schema: None,
             db_table: None,
             db_user: None,
+            graph: None,
             minimum_production: Vec::new(),
             mining_limit: 0.0,
             production_limit: 0.0,
