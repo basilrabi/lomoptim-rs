@@ -37,6 +37,7 @@ fn build_ui(app: &Application) {
     let db_schema = EntryRow::builder().title("Schema Name").build();
     let db_table = EntryRow::builder().title("Table Name").build();
     let db_user = EntryRow::builder().title("Database User").build();
+    let db_value = EntryRow::builder().title("Block Value Field").build();
     let g_box = Box::builder().orientation(Orientation::Vertical).build();
     let header_bar = HeaderBar::new();
     let switcher = ViewSwitcher::new();
@@ -57,6 +58,7 @@ fn build_ui(app: &Application) {
     db_box.append(&db_name);
     db_box.append(&db_schema);
     db_box.append(&db_table);
+    db_box.append(&db_value);
     header_bar.pack_start(&switcher);
     header_bar.set_title_widget(Some(&title));
     g_box.append(&header_bar);
@@ -86,6 +88,7 @@ fn build_ui(app: &Application) {
                 let mut bm = bm_clone.borrow_mut();
                 bm.set_db_schema(db_schema.text().to_string());
                 bm.set_db_table(db_table.text().to_string());
+                bm.set_db_value(db_value.text().to_string());
             }
             let spinner = Spinner::new();
             let spin_box = Box::builder()
