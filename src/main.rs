@@ -101,7 +101,7 @@ fn build_ui(app: &Application) {
             let spin_toast = Toast::builder().custom_title(&spin_box).timeout(0).build();
             toast_overlay.add_toast(spin_toast);
             MainContext::default().spawn_local(async move {
-                match bm_clone.borrow_mut().initialize_blockmodel().await {
+                match bm_clone.borrow_mut().initialize_blockmodel(&spin_label).await {
                     Ok(_) => {
                         buttoncontent_bm.set_icon_name("checkbox-checked-symbolic");
                         toast_overlay.dismiss_all();

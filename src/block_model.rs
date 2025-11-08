@@ -1,4 +1,5 @@
 use crate::dinic::Dinic;
+use gtk::Label;
 use std::{
     cell::RefCell,
     error::Error,
@@ -61,6 +62,11 @@ impl BlockModel {
         let source = self.blocks.len();
         let sink = self.blocks.len() + 1;
         for block in &self.blocks {
+            if block.borrow().value > 0 {
+                graph.add_edge(source, block.borrow().row_id, block.borrow().value);
+            } else if block.borrow().value < 0 {
+                graph.add_edge(block.borrow().row_id, sink, -block.borrow().value);
+            }
             for dep in &block.borrow().dependencies {
                 if let Some(dep_strong) = dep.upgrade() {
                     graph.add_edge(block.borrow().row_id, dep_strong.borrow().row_id, i64::MAX);
@@ -88,7 +94,7 @@ impl BlockModel {
         }
     }
 
-    pub async fn initialize_blockmodel(&mut self) -> Result<(), Box<dyn Error>> {
+    pub async fn initialize_blockmodel(&mut self, toast: &Label) -> Result<(), Box<dyn Error>> {
         let _ = self.blocks.clear();
         if let Some(table) = &self.db_table {
             if let Some(value_field) = &self.db_value {
@@ -98,8 +104,8 @@ impl BlockModel {
                         &self.get_schema(),
                         whoami::username()
                     );
+                    toast.set_label("Clearing temporary table...");
                     let mut query = client.execute(sql.as_str(), &[]).await?;
-                    println!("Cleared temporary table: {}", query);
                     sql = format!(
                         "
                         create table \"{}\".lomoptim_{} as
@@ -124,55 +130,55 @@ impl BlockModel {
                         &self.get_schema(),
                         table
                     );
+                    toast.set_label("Creating temporary table...");
                     query = client.execute(sql.as_str(), &[]).await?;
-                    println!("Created temporary table: {}", query);
                     sql = format!(
                         "create unique index lomoptim_{}_rid on \"{}\".lomoptim_{} (row_id)",
                         whoami::username(),
                         &self.get_schema(),
                         whoami::username()
                     );
+                    toast.set_label("Creating unique index for row_id...");
                     query = client.execute(sql.as_str(), &[]).await?;
-                    println!("Indexed row_id of temporary table: {}", query);
                     sql = format!(
                         "create unique index lomoptim_{}_idx on \"{}\".lomoptim_{} (id)",
                         whoami::username(),
                         &self.get_schema(),
                         whoami::username()
                     );
+                    toast.set_label("Creating unique index for id...");
                     query = client.execute(sql.as_str(), &[]).await?;
-                    println!("Indexed id of temporary table: {}", query);
                     sql = format!(
                         "create index lomoptim_{}_gix on \"{}\".lomoptim_{} using gist(geom)",
                         whoami::username(),
                         &self.get_schema(),
                         whoami::username()
                     );
+                    toast.set_label("Creating gist index for geom...");
                     query = client.execute(sql.as_str(), &[]).await?;
-                    println!("Indexed geom of temporary table: {}", query);
                     sql = format!(
                         "create index lomoptim_{}_gix_area on \"{}\".lomoptim_{} using gist(geom_adjacent)",
                         whoami::username(),
                         &self.get_schema(),
                         whoami::username()
                     );
+                    toast.set_label("Creating gist index for geom_adjacent...");
                     query = client.execute(sql.as_str(), &[]).await?;
-                    println!("Indexed geom_area of temporary table: {}", query);
                     sql = format!(
                         "create index lomoptim_{}_bench on \"{}\".lomoptim_{} (bench)",
                         whoami::username(),
                         &self.get_schema(),
                         whoami::username()
                     );
+                    toast.set_label("Creating index for bench...");
                     query = client.execute(sql.as_str(), &[]).await?;
-                    println!("Indexed bench of temporary table: {}", query);
                     sql = format!(
                         "vacuum analyze \"{}\".lomoptim_{}",
                         &self.get_schema(),
                         whoami::username()
                     );
+                    toast.set_label("Performing vacuum analyze...");
                     query = client.execute(sql.as_str(), &[]).await?;
-                    println!("Performed vacuum analyze on temporary table: {}", query);
                     sql = format!(
                         "
                         select
@@ -190,6 +196,7 @@ impl BlockModel {
                         &self.get_schema(),
                         whoami::username()
                     );
+                    toast.set_label("Importing block data...");
                     let mut rows = client.query(sql.as_str(), &[]).await?;
                     for row in rows {
                         let block = Block {
@@ -221,6 +228,7 @@ impl BlockModel {
                         &self.get_schema(),
                         whoami::username()
                     );
+                    toast.set_label("Importing block dependency (above)...");
                     rows = client.query(sql.as_str(), &[]).await?;
                     for row in rows {
                         let block_id = row.get::<&str, i64>("block_id") as usize;
@@ -248,6 +256,7 @@ impl BlockModel {
                         &self.get_schema(),
                         whoami::username()
                     );
+                    toast.set_label("Importing block dependency (high wall)...");
                     rows = client.query(sql.as_str(), &[]).await?;
                     for row in rows {
                         let block_id = row.get::<&str, i64>("block_id") as usize;
