@@ -1,8 +1,13 @@
 use crate::dinic::Dinic;
+use dirs::config_dir;
 use gtk::Label;
+use serde::{Deserialize, Serialize};
+use serde_json::to_string_pretty;
 use std::{
     cell::RefCell,
     error::Error,
+    fs::{create_dir_all, write},
+    path::PathBuf,
     rc::{Rc, Weak},
 };
 use tokio_postgres::{Client, NoTls};
@@ -56,7 +61,26 @@ pub struct BlockModel {
     production_limit: f64,
 }
 
+#[derive(Deserialize, Serialize)]
+pub struct Config {
+    db_host: Option<String>,
+    db_name: Option<String>,
+    db_password: Option<String>,
+    db_schema: Option<String>,
+    db_table: Option<String>,
+    db_user: Option<String>,
+    db_value: Option<String>,
+}
+
 impl BlockModel {
+    fn config_path(&self) -> PathBuf {
+        let mut path = config_dir().unwrap_or_else(|| PathBuf::from("."));
+        path.push("lomoptim");
+        create_dir_all(&path).ok();
+        path.push("config.json");
+        path
+    }
+
     fn initialize_graph(&mut self) -> Result<(), Box<dyn Error>> {
         let mut graph: Dinic<i64> = Dinic::new(self.blocks.len() + 2);
         let source = self.blocks.len();
@@ -71,7 +95,7 @@ impl BlockModel {
                 if let Some(dep_strong) = dep.upgrade() {
                     graph.add_edge(block.borrow().row_id, dep_strong.borrow().row_id, i64::MAX);
                 } else {
-                    return Err("Empty dependency pointer".into())
+                    return Err("Empty dependency pointer".into());
                 }
             }
         }
@@ -316,6 +340,7 @@ impl BlockModel {
             Err("Graph does not exist.".into())
         }
     }
+
     pub fn get_schema(&self) -> String {
         if let Some(schema) = &self.db_schema {
             schema.to_string()
@@ -340,6 +365,21 @@ impl BlockModel {
             mining_limit: 0.0,
             production_limit: 0.0,
         }
+    }
+
+    pub fn save_config(&self) -> Result<(), Box<dyn Error>> {
+        let config = Config {
+            db_host: self.db_host.clone(),
+            db_name: self.db_name.clone(),
+            db_password: self.db_password.clone(),
+            db_schema: self.db_schema.clone(),
+            db_table: self.db_table.clone(),
+            db_user: self.db_user.clone(),
+            db_value: self.db_value.clone(),
+        };
+        let json = to_string_pretty(&config)?;
+        let _ = write(self.config_path(), json)?;
+        Ok(())
     }
 
     pub fn set_db_host(&mut self, text: String) {
@@ -390,7 +430,7 @@ impl BlockModel {
         }
     }
 
-    pub fn set_db_value(&mut self, text:String) {
+    pub fn set_db_value(&mut self, text: String) {
         if text != "".to_string() {
             self.db_value = Some(text);
         } else {

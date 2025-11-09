@@ -101,6 +101,10 @@ fn build_ui(app: &Application) {
                 bm.set_db_schema(db_schema.text().to_string());
                 bm.set_db_table(db_table.text().to_string());
                 bm.set_db_value(db_value.text().to_string());
+                match bm.save_config() {
+                    Ok(_) => println!("Config saved"),
+                    Err(e) => println!("Config not saved: {}", e),
+                }
             }
             let spinner = Spinner::new();
             let spin_box = Box::builder()
@@ -113,7 +117,11 @@ fn build_ui(app: &Application) {
             let spin_toast = Toast::builder().custom_title(&spin_box).timeout(0).build();
             toast_overlay.add_toast(spin_toast);
             MainContext::default().spawn_local(async move {
-                match bm_clone.borrow_mut().initialize_blockmodel(&spin_label).await {
+                match bm_clone
+                    .borrow_mut()
+                    .initialize_blockmodel(&spin_label)
+                    .await
+                {
                     Ok(_) => {
                         button_ex.set_visible(true);
                         buttoncontent_bm.set_icon_name("checkbox-checked-symbolic");
@@ -172,6 +180,10 @@ fn build_ui(app: &Application) {
                 bm.set_db_schema(db_schema.text().to_string());
                 bm.set_db_table(db_table.text().to_string());
                 bm.set_db_user(db_user.text().to_string());
+                match bm.save_config() {
+                    Ok(_) => println!("Config saved"),
+                    Err(e) => println!("Config not saved: {}", e),
+                }
             }
             MainContext::default().spawn_local(async move {
                 match bm_clone.borrow_mut().connect().await {
@@ -216,9 +228,7 @@ fn build_ui(app: &Application) {
             toast_overlay.dismiss_all();
             match flow {
                 Ok(cap) => {
-                    toast_overlay.add_toast(Toast::new(
-                        format!("Max flow: {}", cap).as_str()
-                    ));
+                    toast_overlay.add_toast(Toast::new(format!("Max flow: {}", cap).as_str()));
                 }
                 Err(e) => {
                     toast_overlay.add_toast(Toast::new(
