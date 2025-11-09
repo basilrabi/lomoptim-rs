@@ -18,10 +18,12 @@ const TITLE: &str = "LOMOPTIM";
 
 fn build_ui(app: &Application) {
     let block_model = Rc::new(RefCell::new(BlockModel::new()));
-    let block_model_clone = Rc::clone(&block_model);
+    let block_model_clone_a = Rc::clone(&block_model);
+    let block_model_clone_b = Rc::clone(&block_model);
     let box_page_block_model = Box::builder().orientation(Orientation::Vertical).build();
     let button_bm = Button::new();
     let button_db = Button::new();
+    let button_ex = Button::new();
     let buttoncontent_bm = ButtonContent::builder()
         .icon_name("task-due-symbolic")
         .label("Initialize Block Model")
@@ -29,6 +31,10 @@ fn build_ui(app: &Application) {
     let buttoncontent_db = ButtonContent::builder()
         .icon_name("task-due-symbolic")
         .label("Initialize DB Connection")
+        .build();
+    let buttoncontent_ex = ButtonContent::builder()
+        .icon_name("task-due-symbolic")
+        .label("Export Mineable Blocks")
         .build();
     let db_box = ListBox::new();
     let db_host = EntryRow::builder().title("Database Hostname").build();
@@ -49,9 +55,12 @@ fn build_ui(app: &Application) {
     box_page_block_model.append(&db_box);
     box_page_block_model.append(&button_db);
     box_page_block_model.append(&button_bm);
+    box_page_block_model.append(&button_ex);
     button_bm.set_child(Some(&buttoncontent_bm));
     button_bm.set_visible(false);
     button_db.set_child(Some(&buttoncontent_db));
+    button_ex.set_child(Some(&buttoncontent_ex));
+    button_ex.set_visible(false);
     db_box.append(&db_host);
     db_box.append(&db_user);
     db_box.append(&db_password);
@@ -75,6 +84,8 @@ fn build_ui(app: &Application) {
 
     button_bm.connect_clicked(glib::clone!(
         #[weak]
+        button_ex,
+        #[weak]
         buttoncontent_bm,
         #[weak]
         db_schema,
@@ -83,6 +94,7 @@ fn build_ui(app: &Application) {
         #[weak]
         toast_overlay,
         move |_| {
+            button_ex.set_visible(false);
             let bm_clone = Rc::clone(&block_model);
             {
                 let mut bm = bm_clone.borrow_mut();
@@ -103,6 +115,7 @@ fn build_ui(app: &Application) {
             MainContext::default().spawn_local(async move {
                 match bm_clone.borrow_mut().initialize_blockmodel(&spin_label).await {
                     Ok(_) => {
+                        button_ex.set_visible(true);
                         buttoncontent_bm.set_icon_name("checkbox-checked-symbolic");
                         toast_overlay.dismiss_all();
                         toast_overlay.add_toast(Toast::new("Block Model initialized."));
@@ -128,6 +141,8 @@ fn build_ui(app: &Application) {
         #[weak]
         button_bm,
         #[weak]
+        button_ex,
+        #[weak]
         buttoncontent_bm,
         #[weak]
         buttoncontent_db,
@@ -146,8 +161,9 @@ fn build_ui(app: &Application) {
         #[weak]
         toast_overlay,
         move |_| {
+            button_ex.set_visible(false);
             buttoncontent_bm.set_icon_name("task-due-symbolic");
-            let bm_clone = Rc::clone(&block_model_clone);
+            let bm_clone = Rc::clone(&block_model_clone_a);
             {
                 let mut bm = bm_clone.borrow_mut();
                 bm.set_db_host(db_host.text().to_string());
@@ -179,6 +195,37 @@ fn build_ui(app: &Application) {
                     }
                 }
             });
+        }
+    ));
+    button_ex.connect_clicked(glib::clone!(
+        #[weak]
+        toast_overlay,
+        move |_| {
+            let spinner = Spinner::new();
+            let spin_box = Box::builder()
+                .orientation(Orientation::Horizontal)
+                .spacing(12)
+                .build();
+            let spin_label = Label::new(Some("Solving maximum flow..."));
+            spin_box.append(&spinner);
+            spin_box.append(&spin_label);
+            let spin_toast = Toast::builder().custom_title(&spin_box).timeout(0).build();
+            toast_overlay.add_toast(spin_toast);
+            let bm = Rc::clone(&block_model_clone_b);
+            let flow = bm.borrow().get_maxflow();
+            toast_overlay.dismiss_all();
+            match flow {
+                Ok(cap) => {
+                    toast_overlay.add_toast(Toast::new(
+                        format!("Max flow: {}", cap).as_str()
+                    ));
+                }
+                Err(e) => {
+                    toast_overlay.add_toast(Toast::new(
+                        format!("Max flow not computed: {}", e.to_string()).as_str(),
+                    ));
+                }
+            }
         }
     ));
 

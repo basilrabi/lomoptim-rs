@@ -44,7 +44,7 @@ pub struct BlockModel {
     db_value: Option<String>,
 
     // Used for max flow - min cut algorithm
-    graph: Option<Dinic<i64>>,
+    graph: Option<Rc<RefCell<Dinic<i64>>>>,
 
     // Required annual production per rock type in wet metric ton
     minimum_production: Vec<f64>,
@@ -75,7 +75,7 @@ impl BlockModel {
                 }
             }
         }
-        self.graph = Some(graph);
+        self.graph = Some(Rc::new(RefCell::new(graph)));
         Ok(())
     }
 
@@ -268,8 +268,7 @@ impl BlockModel {
                             .dependencies
                             .push(Rc::downgrade(&requirement));
                     }
-                    return self.initialize_graph();
-                    Ok(())
+                    self.initialize_graph()
                 } else {
                     Err("No database connection established.".into())
                 }
@@ -308,6 +307,15 @@ impl BlockModel {
         }
     }
 
+    pub fn get_maxflow(&self) -> Result<i64, Box<dyn Error>> {
+        if let Some(graph) = &self.graph {
+            let mut mut_graph = graph.borrow_mut();
+            let flow = mut_graph.flow(self.blocks.len(), self.blocks.len() + 1);
+            Ok(flow)
+        } else {
+            Err("Graph does not exist.".into())
+        }
+    }
     pub fn get_schema(&self) -> String {
         if let Some(schema) = &self.db_schema {
             schema.to_string()
