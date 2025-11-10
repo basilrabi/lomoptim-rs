@@ -63,24 +63,16 @@ pub struct BlockModel {
 
 #[derive(Deserialize, Serialize)]
 pub struct Config {
-    db_host: Option<String>,
-    db_name: Option<String>,
-    db_password: Option<String>,
-    db_schema: Option<String>,
-    db_table: Option<String>,
-    db_user: Option<String>,
-    db_value: Option<String>,
+    pub db_host: Option<String>,
+    pub db_name: Option<String>,
+    pub db_password: Option<String>,
+    pub db_schema: Option<String>,
+    pub db_table: Option<String>,
+    pub db_user: Option<String>,
+    pub db_value: Option<String>,
 }
 
 impl BlockModel {
-    fn config_path(&self) -> PathBuf {
-        let mut path = config_dir().unwrap_or_else(|| PathBuf::from("."));
-        path.push("lomoptim");
-        create_dir_all(&path).ok();
-        path.push("config.json");
-        path
-    }
-
     fn initialize_graph(&mut self) -> Result<(), Box<dyn Error>> {
         let mut graph: Dinic<i64> = Dinic::new(self.blocks.len() + 2);
         let source = self.blocks.len();
@@ -302,6 +294,14 @@ impl BlockModel {
         } else {
             Err("Table name is empty.".into())
         }
+    }
+
+    pub fn config_path(&self) -> PathBuf {
+        let mut path = config_dir().unwrap_or_else(|| PathBuf::from("."));
+        path.push("lomoptim");
+        create_dir_all(&path).ok();
+        path.push("config.json");
+        path
     }
 
     pub fn connection_params(&self) -> Option<String> {

@@ -5,12 +5,13 @@ use adw::{
     Application, ApplicationWindow, ButtonContent, EntryRow, HeaderBar, PasswordEntryRow, Spinner,
     Toast, ToastOverlay, ViewStack, ViewSwitcher, WindowTitle, prelude::*,
 };
-use block_model::BlockModel;
+use block_model::{BlockModel, Config};
 use gtk::{
     Box, Button, Label, ListBox, Orientation,
     glib::{self, ExitCode, MainContext},
 };
-use std::{cell::RefCell, rc::Rc};
+use serde_json::from_str;
+use std::{cell::RefCell, fs::read_to_string, rc::Rc};
 
 const APP_ID: &str = "org.gtk_rs.lomoptim";
 const SUB_TITLE: &str = "Life of Mine Optimizer";
@@ -20,6 +21,7 @@ fn build_ui(app: &Application) {
     let block_model = Rc::new(RefCell::new(BlockModel::new()));
     let block_model_clone_a = Rc::clone(&block_model);
     let block_model_clone_b = Rc::clone(&block_model);
+    let block_model_clone_c = Rc::clone(&block_model);
     let box_page_block_model = Box::builder().orientation(Orientation::Vertical).build();
     let button_bm = Button::new();
     let button_db = Button::new();
@@ -81,6 +83,20 @@ fn build_ui(app: &Application) {
         "org.gnome.Boxes-symbolic",
     );
     window.set_content(Some(&toast_overlay));
+
+    match read_to_string(block_model_clone_c.borrow_mut().config_path()) {
+        Ok(path) => {
+            let json: Config = from_str(&path).expect("Config not parsed");
+            db_host.set_text(&json.db_host.unwrap());
+            db_name.set_text(&json.db_name.unwrap());
+            db_password.set_text(&json.db_password.unwrap());
+            db_schema.set_text(&json.db_schema.unwrap());
+            db_table.set_text(&json.db_table.unwrap());
+            db_user.set_text(&json.db_user.unwrap());
+            db_value.set_text(&json.db_value.unwrap());
+        }
+        Err(e) => println!("Config file not read: {}", e),
+    }
 
     button_bm.connect_clicked(glib::clone!(
         #[weak]
