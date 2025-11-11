@@ -10,7 +10,7 @@ use std::{
     path::PathBuf,
     rc::{Rc, Weak},
 };
-use tokio_postgres::{Client, NoTls};
+use tokio_postgres::{Client, NoTls, binary_copy::BinaryCopyInWriter, types::{ToSql, Type}};
 
 // A discrete volume of a mining block with an assumed homogeneous characteristic
 pub struct Block {
@@ -110,6 +110,60 @@ impl BlockModel {
         }
     }
 
+    pub async fn export_lom(&mut self, toast: &Label) -> Result<(), Box<dyn Error>> {
+        if let Some(client) = &self.db_client {
+            if let Some(graph) = &self.graph {
+                toast.set_label("Clearing export table...");
+                let mut sql = format!(
+                    "drop table if exists \"{}\".\"lomoptim_{}_{}\"",
+                    &self.get_schema(),
+                    whoami::username(),
+                    self.db_value.as_ref().unwrap()
+                );
+                let mut _query = client.execute(sql.as_str(), &[]).await?;
+                sql = format!(
+                    "create table \"{}\".\"lomoptim_{}_{}\" (id bigint primary key) ",
+                    &self.get_schema(),
+                    whoami::username(),
+                    self.db_value.as_ref().unwrap()
+                );
+                toast.set_label("Creating export table...");
+                _query = client.execute(sql.as_str(), &[]).await?;
+                sql = format!(
+                    "copy \"{}\".\"lomoptim_{}_{}\" (id) from stdin binary",
+                    &self.get_schema(),
+                    whoami::username(),
+                    self.db_value.as_ref().unwrap()
+                );
+                toast.set_label("Exporting Life of Mine...");
+                let reachable = graph.borrow_mut().min_cut(self.blocks.len());
+                let export: Vec<i64> = reachable
+                    .iter()
+                    .zip(self.blocks.iter())
+                    .filter_map(
+                        |(&flag, block)| {
+                            if flag { Some(block.borrow().id) } else { None }
+                        },
+                    )
+                    .collect();
+                let export_id: Vec<&(dyn ToSql + Sync)> =
+                    export.iter().map(|id| id as &(dyn ToSql + Sync)).collect();
+                let sink = client.copy_in(&sql).await?;
+                let writer = BinaryCopyInWriter::new(sink, &[Type::INT8]);
+                let mut writer = Box::pin(writer);
+                for id in export_id {
+                    writer.as_mut().write(&[id]).await?;
+                }
+                writer.as_mut().finish().await?;
+                Ok(())
+            } else {
+                Err("Graph does not exists.".into())
+            }
+        } else {
+            Err("Client error.".into())
+        }
+    }
+
     pub async fn initialize_blockmodel(&mut self, toast: &Label) -> Result<(), Box<dyn Error>> {
         let _ = self.blocks.clear();
         if let Some(table) = &self.db_table {
@@ -121,7 +175,7 @@ impl BlockModel {
                         whoami::username()
                     );
                     toast.set_label("Clearing temporary table...");
-                    let mut query = client.execute(sql.as_str(), &[]).await?;
+                    let mut _query = client.execute(sql.as_str(), &[]).await?;
                     sql = format!(
                         "
                         create table \"{}\".lomoptim_{} as
@@ -147,7 +201,7 @@ impl BlockModel {
                         table
                     );
                     toast.set_label("Creating temporary table...");
-                    query = client.execute(sql.as_str(), &[]).await?;
+                    _query = client.execute(sql.as_str(), &[]).await?;
                     sql = format!(
                         "create unique index lomoptim_{}_rid on \"{}\".lomoptim_{} (row_id)",
                         whoami::username(),
@@ -155,7 +209,7 @@ impl BlockModel {
                         whoami::username()
                     );
                     toast.set_label("Creating unique index for row_id...");
-                    query = client.execute(sql.as_str(), &[]).await?;
+                    _query = client.execute(sql.as_str(), &[]).await?;
                     sql = format!(
                         "create unique index lomoptim_{}_idx on \"{}\".lomoptim_{} (id)",
                         whoami::username(),
@@ -163,7 +217,7 @@ impl BlockModel {
                         whoami::username()
                     );
                     toast.set_label("Creating unique index for id...");
-                    query = client.execute(sql.as_str(), &[]).await?;
+                    _query = client.execute(sql.as_str(), &[]).await?;
                     sql = format!(
                         "create index lomoptim_{}_gix on \"{}\".lomoptim_{} using gist(geom)",
                         whoami::username(),
@@ -171,7 +225,7 @@ impl BlockModel {
                         whoami::username()
                     );
                     toast.set_label("Creating gist index for geom...");
-                    query = client.execute(sql.as_str(), &[]).await?;
+                    _query = client.execute(sql.as_str(), &[]).await?;
                     sql = format!(
                         "create index lomoptim_{}_gix_area on \"{}\".lomoptim_{} using gist(geom_adjacent)",
                         whoami::username(),
@@ -179,7 +233,7 @@ impl BlockModel {
                         whoami::username()
                     );
                     toast.set_label("Creating gist index for geom_adjacent...");
-                    query = client.execute(sql.as_str(), &[]).await?;
+                    _query = client.execute(sql.as_str(), &[]).await?;
                     sql = format!(
                         "create index lomoptim_{}_bench on \"{}\".lomoptim_{} (bench)",
                         whoami::username(),
@@ -187,14 +241,14 @@ impl BlockModel {
                         whoami::username()
                     );
                     toast.set_label("Creating index for bench...");
-                    query = client.execute(sql.as_str(), &[]).await?;
+                    _query = client.execute(sql.as_str(), &[]).await?;
                     sql = format!(
                         "vacuum analyze \"{}\".lomoptim_{}",
                         &self.get_schema(),
                         whoami::username()
                     );
                     toast.set_label("Performing vacuum analyze...");
-                    query = client.execute(sql.as_str(), &[]).await?;
+                    _query = client.execute(sql.as_str(), &[]).await?;
                     sql = format!(
                         "
                         select

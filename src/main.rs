@@ -171,6 +171,8 @@ fn build_ui(app: &Application) {
         #[weak]
         buttoncontent_db,
         #[weak]
+        buttoncontent_ex,
+        #[weak]
         db_host,
         #[weak]
         db_name,
@@ -187,6 +189,7 @@ fn build_ui(app: &Application) {
         move |_| {
             button_ex.set_visible(false);
             buttoncontent_bm.set_icon_name("task-due-symbolic");
+            buttoncontent_ex.set_icon_name("task-due-symbolic");
             let bm_clone = Rc::clone(&block_model_clone_a);
             {
                 let mut bm = bm_clone.borrow_mut();
@@ -227,6 +230,8 @@ fn build_ui(app: &Application) {
     ));
     button_ex.connect_clicked(glib::clone!(
         #[weak]
+        buttoncontent_ex,
+        #[weak]
         toast_overlay,
         move |_| {
             let spinner = Spinner::new();
@@ -241,10 +246,44 @@ fn build_ui(app: &Application) {
             toast_overlay.add_toast(spin_toast);
             let bm = Rc::clone(&block_model_clone_b);
             let flow = bm.borrow().get_maxflow();
-            toast_overlay.dismiss_all();
             match flow {
                 Ok(cap) => {
-                    toast_overlay.add_toast(Toast::new(format!("Max flow: {}", cap).as_str()));
+                    MainContext::default().spawn_local(async move {
+                        let spinner = Spinner::new();
+                        let spin_box = Box::builder()
+                            .orientation(Orientation::Horizontal)
+                            .spacing(12)
+                            .build();
+                        let spin_label = Label::new(Some(
+                            format!("Exporint LOM with max flow: {}", cap).as_str(),
+                        ));
+                        spin_box.append(&spinner);
+                        spin_box.append(&spin_label);
+                        let spin_toast =
+                            Toast::builder().custom_title(&spin_box).timeout(0).build();
+                        toast_overlay.dismiss_all();
+                        toast_overlay.add_toast(spin_toast);
+                        match bm.borrow_mut().export_lom(&spin_label).await {
+                            Ok(_) => {
+                                buttoncontent_ex.set_icon_name("checkbox-checked-symbolic");
+                                toast_overlay.dismiss_all();
+                                toast_overlay.add_toast(Toast::new("Life of Mine Exported"));
+                            }
+                            Err(e) => {
+                                buttoncontent_ex.set_icon_name("task-due-symbolic");
+                                toast_overlay.dismiss_all();
+                                if let Some(source) = e.source() {
+                                    toast_overlay.add_toast(Toast::new(
+                                        format!("LOM Export Failed: {}", source).as_str(),
+                                    ));
+                                } else {
+                                    toast_overlay.add_toast(Toast::new(
+                                        format!("LOM Exort Failed: {}", e.to_string()).as_str(),
+                                    ));
+                                }
+                            }
+                        }
+                    });
                 }
                 Err(e) => {
                     toast_overlay.add_toast(Toast::new(
