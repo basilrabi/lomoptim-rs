@@ -1,3 +1,4 @@
+use chrono::Local;
 use crate::dinic::Dinic;
 use dirs::config_dir;
 use gtk::Label;
@@ -57,6 +58,9 @@ pub struct BlockModel {
 
     // Annual production limit
     production_limit: f64,
+
+    // Time stamp of initialization
+    timestamp: String,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -116,22 +120,30 @@ impl BlockModel {
                     "drop table if exists \"{}\".\"lomoptim_{}_{}\"",
                     &self.get_schema(),
                     whoami::username(),
-                    self.config.db_value.as_ref().unwrap()
+                    &self.timestamp
                 );
                 let mut _query = client.execute(sql.as_str(), &[]).await?;
                 sql = format!(
                     "create table \"{}\".\"lomoptim_{}_{}\" (id bigint primary key) ",
                     &self.get_schema(),
                     whoami::username(),
-                    self.config.db_value.as_ref().unwrap()
+                    &self.timestamp
                 );
                 toast.set_label("Creating export table...");
+                _query = client.execute(sql.as_str(), &[]).await?;
+                sql = format!(
+                    "comment on table \"{}\".\"lomoptim_{}_{}\" is '{}'",
+                    &self.get_schema(),
+                    whoami::username(),
+                    &self.timestamp,
+                    self.config.db_value.as_ref().unwrap()
+                );
                 _query = client.execute(sql.as_str(), &[]).await?;
                 sql = format!(
                     "copy \"{}\".\"lomoptim_{}_{}\" (id) from stdin binary",
                     &self.get_schema(),
                     whoami::username(),
-                    self.config.db_value.as_ref().unwrap()
+                    &self.timestamp
                 );
                 toast.set_label("Exporting Life of Mine...");
                 let reachable = graph.borrow_mut().min_cut(self.blocks.len());
@@ -164,6 +176,8 @@ impl BlockModel {
 
     pub async fn initialize_blockmodel(&mut self, toast: &Label) -> Result<(), Box<dyn Error>> {
         let _ = self.blocks.clear();
+        let local = Local::now();
+        self.timestamp = local.format("%Y%m%d%H%M%S").to_string();
         if let Some(table) = &self.config.db_table {
             if let Some(value_field) = &self.config.db_value {
                 if let Some(client) = &self.db_client {
@@ -410,6 +424,7 @@ impl BlockModel {
             minimum_production: Vec::new(),
             mining_limit: 0.0,
             production_limit: 0.0,
+            timestamp: "".to_string(),
         }
     }
 
