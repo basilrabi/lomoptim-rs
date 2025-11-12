@@ -87,13 +87,13 @@ fn build_ui(app: &Application) {
     match read_to_string(block_model_clone_c.borrow_mut().config_path()) {
         Ok(path) => {
             let json: Config = from_str(&path).expect("Config not parsed");
-            db_host.set_text(&json.db_host.unwrap());
-            db_name.set_text(&json.db_name.unwrap());
-            db_password.set_text(&json.db_password.unwrap());
-            db_schema.set_text(&json.db_schema.unwrap());
-            db_table.set_text(&json.db_table.unwrap());
-            db_user.set_text(&json.db_user.unwrap());
-            db_value.set_text(&json.db_value.unwrap());
+            db_host.set_text(&json.db_host.unwrap_or_else(|| "".to_string()));
+            db_name.set_text(&json.db_name.unwrap_or_else(|| "".to_string()));
+            db_password.set_text(&json.db_password.unwrap_or_else(|| "".to_string()));
+            db_schema.set_text(&json.db_schema.unwrap_or_else(|| "".to_string()));
+            db_table.set_text(&json.db_table.unwrap_or_else(|| "".to_string()));
+            db_user.set_text(&json.db_user.unwrap_or_else(|| "".to_string()));
+            db_value.set_text(&json.db_value.unwrap_or_else(|| "".to_string()));
         }
         Err(e) => println!("Config file not read: {}", e),
     }
@@ -107,6 +107,8 @@ fn build_ui(app: &Application) {
         db_schema,
         #[weak]
         db_table,
+        #[weak]
+        db_value,
         #[weak]
         toast_overlay,
         move |_| {
@@ -185,6 +187,8 @@ fn build_ui(app: &Application) {
         #[weak]
         db_user,
         #[weak]
+        db_value,
+        #[weak]
         toast_overlay,
         move |_| {
             button_ex.set_visible(false);
@@ -199,6 +203,7 @@ fn build_ui(app: &Application) {
                 bm.set_db_schema(db_schema.text().to_string());
                 bm.set_db_table(db_table.text().to_string());
                 bm.set_db_user(db_user.text().to_string());
+                bm.set_db_value(db_value.text().to_string());
                 match bm.save_config() {
                     Ok(_) => println!("Config saved"),
                     Err(e) => println!("Config not saved: {}", e),

@@ -10,7 +10,11 @@ use std::{
     path::PathBuf,
     rc::{Rc, Weak},
 };
-use tokio_postgres::{Client, NoTls, binary_copy::BinaryCopyInWriter, types::{ToSql, Type}};
+use tokio_postgres::{
+    Client, NoTls,
+    binary_copy::BinaryCopyInWriter,
+    types::{ToSql, Type},
+};
 
 // A discrete volume of a mining block with an assumed homogeneous characteristic
 pub struct Block {
@@ -40,13 +44,7 @@ pub struct BlockModel {
 
     // Source of block model data
     db_client: Option<Client>,
-    db_host: Option<String>,
-    db_name: Option<String>,
-    db_password: Option<String>,
-    db_schema: Option<String>,
-    db_table: Option<String>,
-    db_user: Option<String>,
-    db_value: Option<String>,
+    config: Config,
 
     // Used for max flow - min cut algorithm
     graph: Option<Rc<RefCell<Dinic<i64>>>>,
@@ -61,7 +59,7 @@ pub struct BlockModel {
     production_limit: f64,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Config {
     pub db_host: Option<String>,
     pub db_name: Option<String>,
@@ -118,14 +116,14 @@ impl BlockModel {
                     "drop table if exists \"{}\".\"lomoptim_{}_{}\"",
                     &self.get_schema(),
                     whoami::username(),
-                    self.db_value.as_ref().unwrap()
+                    self.config.db_value.as_ref().unwrap()
                 );
                 let mut _query = client.execute(sql.as_str(), &[]).await?;
                 sql = format!(
                     "create table \"{}\".\"lomoptim_{}_{}\" (id bigint primary key) ",
                     &self.get_schema(),
                     whoami::username(),
-                    self.db_value.as_ref().unwrap()
+                    self.config.db_value.as_ref().unwrap()
                 );
                 toast.set_label("Creating export table...");
                 _query = client.execute(sql.as_str(), &[]).await?;
@@ -133,7 +131,7 @@ impl BlockModel {
                     "copy \"{}\".\"lomoptim_{}_{}\" (id) from stdin binary",
                     &self.get_schema(),
                     whoami::username(),
-                    self.db_value.as_ref().unwrap()
+                    self.config.db_value.as_ref().unwrap()
                 );
                 toast.set_label("Exporting Life of Mine...");
                 let reachable = graph.borrow_mut().min_cut(self.blocks.len());
@@ -166,8 +164,8 @@ impl BlockModel {
 
     pub async fn initialize_blockmodel(&mut self, toast: &Label) -> Result<(), Box<dyn Error>> {
         let _ = self.blocks.clear();
-        if let Some(table) = &self.db_table {
-            if let Some(value_field) = &self.db_value {
+        if let Some(table) = &self.config.db_table {
+            if let Some(value_field) = &self.config.db_value {
                 if let Some(client) = &self.db_client {
                     let mut sql = format!(
                         "drop table if exists \"{}\".lomoptim_{}",
@@ -359,10 +357,10 @@ impl BlockModel {
     }
 
     pub fn connection_params(&self) -> Option<String> {
-        if let Some(db_host) = &self.db_host {
-            if let Some(db_name) = &self.db_name {
-                if let Some(db_user) = &self.db_user {
-                    if let Some(db_password) = &self.db_password {
+        if let Some(db_host) = &self.config.db_host {
+            if let Some(db_name) = &self.config.db_name {
+                if let Some(db_user) = &self.config.db_user {
+                    if let Some(db_password) = &self.config.db_password {
                         Some(format!(
                             "postgres://{}:{}@{}/{}?application_name=lomoptim-{}",
                             db_user,
@@ -396,7 +394,7 @@ impl BlockModel {
     }
 
     pub fn get_schema(&self) -> String {
-        if let Some(schema) = &self.db_schema {
+        if let Some(schema) = &self.config.db_schema {
             schema.to_string()
         } else {
             "public".to_string()
@@ -406,14 +404,8 @@ impl BlockModel {
     pub fn new() -> BlockModel {
         BlockModel {
             blocks: Vec::new(),
+            config: Config::new(),
             db_client: None,
-            db_host: None,
-            db_name: None,
-            db_password: None,
-            db_schema: None,
-            db_table: None,
-            db_user: None,
-            db_value: None,
             graph: None,
             minimum_production: Vec::new(),
             mining_limit: 0.0,
@@ -422,15 +414,7 @@ impl BlockModel {
     }
 
     pub fn save_config(&self) -> Result<(), Box<dyn Error>> {
-        let config = Config {
-            db_host: self.db_host.clone(),
-            db_name: self.db_name.clone(),
-            db_password: self.db_password.clone(),
-            db_schema: self.db_schema.clone(),
-            db_table: self.db_table.clone(),
-            db_user: self.db_user.clone(),
-            db_value: self.db_value.clone(),
-        };
+        let config = self.config.clone();
         let json = to_string_pretty(&config)?;
         let _ = write(self.config_path(), json)?;
         Ok(())
@@ -438,57 +422,71 @@ impl BlockModel {
 
     pub fn set_db_host(&mut self, text: String) {
         if text != "".to_string() {
-            self.db_host = Some(text);
+            self.config.db_host = Some(text);
         } else {
-            self.db_host = None;
+            self.config.db_host = None;
         }
     }
 
     pub fn set_db_name(&mut self, text: String) {
         if text != "".to_string() {
-            self.db_name = Some(text);
+            self.config.db_name = Some(text);
         } else {
-            self.db_name = None;
+            self.config.db_name = None;
         }
     }
 
     pub fn set_db_password(&mut self, text: String) {
         if text != "".to_string() {
-            self.db_password = Some(text);
+            self.config.db_password = Some(text);
         } else {
-            self.db_password = None;
+            self.config.db_password = None;
         }
     }
 
     pub fn set_db_schema(&mut self, text: String) {
         if text != "".to_string() {
-            self.db_schema = Some(text);
+            self.config.db_schema = Some(text);
         } else {
-            self.db_schema = None;
+            self.config.db_schema = None;
         }
     }
 
     pub fn set_db_table(&mut self, text: String) {
         if text != "".to_string() {
-            self.db_table = Some(text);
+            self.config.db_table = Some(text);
         } else {
-            self.db_table = None;
+            self.config.db_table = None;
         }
     }
 
     pub fn set_db_user(&mut self, text: String) {
         if text != "".to_string() {
-            self.db_user = Some(text);
+            self.config.db_user = Some(text);
         } else {
-            self.db_user = None;
+            self.config.db_user = None;
         }
     }
 
     pub fn set_db_value(&mut self, text: String) {
         if text != "".to_string() {
-            self.db_value = Some(text);
+            self.config.db_value = Some(text);
         } else {
-            self.db_value = None;
+            self.config.db_value = None;
+        }
+    }
+}
+
+impl Config {
+    pub fn new() -> Config {
+        Config {
+            db_host: None,
+            db_name: None,
+            db_password: None,
+            db_schema: None,
+            db_table: None,
+            db_user: None,
+            db_value: None,
         }
     }
 }
