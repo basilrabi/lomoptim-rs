@@ -104,6 +104,8 @@ fn build_ui(app: &Application) {
         #[weak]
         buttoncontent_bm,
         #[weak]
+        buttoncontent_ex,
+        #[weak]
         db_schema,
         #[weak]
         db_table,
@@ -113,6 +115,7 @@ fn build_ui(app: &Application) {
         toast_overlay,
         move |_| {
             button_ex.set_visible(false);
+            buttoncontent_ex.set_icon_name("task-due-symbolic");
             let bm_clone = Rc::clone(&block_model);
             {
                 let mut bm = bm_clone.borrow_mut();
