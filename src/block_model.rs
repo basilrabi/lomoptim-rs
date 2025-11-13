@@ -124,7 +124,12 @@ impl BlockModel {
                 );
                 let mut _query = client.execute(sql.as_str(), &[]).await?;
                 sql = format!(
-                    "create table \"{}\".\"lomoptim_{}_{}\" (id bigint primary key) ",
+                    "
+                    create table \"{}\".\"lomoptim_{}_{}\" (
+                        id bigint primary key,
+                        value double precision
+                    )
+                    ",
                     &self.get_schema(),
                     whoami::username(),
                     &self.timestamp
@@ -140,29 +145,29 @@ impl BlockModel {
                 );
                 _query = client.execute(sql.as_str(), &[]).await?;
                 sql = format!(
-                    "copy \"{}\".\"lomoptim_{}_{}\" (id) from stdin binary",
+                    "copy \"{}\".\"lomoptim_{}_{}\" (id, value) from stdin binary",
                     &self.get_schema(),
                     whoami::username(),
                     &self.timestamp
                 );
                 toast.set_label("Exporting Life of Mine...");
                 let reachable = graph.borrow_mut().min_cut(self.blocks.len());
-                let export: Vec<i64> = reachable
+                let export: Vec<(i64, f64)> = reachable
                     .iter()
                     .zip(self.blocks.iter())
                     .filter_map(
                         |(&flag, block)| {
-                            if flag { Some(block.borrow().id) } else { None }
+                            if flag { Some((block.borrow().id, (block.borrow().value as f64) / 100.0)) } else { None }
                         },
                     )
                     .collect();
-                let export_id: Vec<&(dyn ToSql + Sync)> =
-                    export.iter().map(|id| id as &(dyn ToSql + Sync)).collect();
                 let sink = client.copy_in(&sql).await?;
-                let writer = BinaryCopyInWriter::new(sink, &[Type::INT8]);
+                let writer = BinaryCopyInWriter::new(sink, &[Type::INT8, Type::FLOAT8]);
                 let mut writer = Box::pin(writer);
-                for id in export_id {
-                    writer.as_mut().write(&[id]).await?;
+                for item in export {
+                    let id: &(dyn ToSql + Sync) = &item.0;
+                    let value: &(dyn ToSql + Sync) = &item.1;
+                    writer.as_mut().write(&[id, value]).await?;
                 }
                 writer.as_mut().finish().await?;
                 Ok(())
