@@ -42,6 +42,8 @@ fn build_ui(app: &Application) {
     let db_host = EntryRow::builder().title("Database Hostname").build();
     let db_name = EntryRow::builder().title("Database Name").build();
     let db_password = PasswordEntryRow::builder().title("Password").build();
+    let db_postfix = EntryRow::builder().title("Postfix of Exported Table").build();
+    let db_remaining = EntryRow::builder().title("Block Remaining Field").build();
     let db_schema = EntryRow::builder().title("Schema Name").build();
     let db_table = EntryRow::builder().title("Table Name").build();
     let db_user = EntryRow::builder().title("Database User").build();
@@ -70,6 +72,8 @@ fn build_ui(app: &Application) {
     db_box.append(&db_schema);
     db_box.append(&db_table);
     db_box.append(&db_value);
+    db_box.append(&db_remaining);
+    db_box.append(&db_postfix);
     header_bar.pack_start(&switcher);
     header_bar.set_title_widget(Some(&title));
     g_box.append(&header_bar);
@@ -90,6 +94,8 @@ fn build_ui(app: &Application) {
             db_host.set_text(&json.db_host.unwrap_or_else(|| "".to_string()));
             db_name.set_text(&json.db_name.unwrap_or_else(|| "".to_string()));
             db_password.set_text(&json.db_password.unwrap_or_else(|| "".to_string()));
+            db_postfix.set_text(&json.db_postfix.unwrap_or_else(|| "".to_string()));
+            db_remaining.set_text(&json.db_remaining.unwrap_or_else(|| "".to_string()));
             db_schema.set_text(&json.db_schema.unwrap_or_else(|| "".to_string()));
             db_table.set_text(&json.db_table.unwrap_or_else(|| "".to_string()));
             db_user.set_text(&json.db_user.unwrap_or_else(|| "".to_string()));
@@ -119,6 +125,8 @@ fn build_ui(app: &Application) {
             let bm_clone = Rc::clone(&block_model);
             {
                 let mut bm = bm_clone.borrow_mut();
+                bm.set_db_postfix(db_postfix.text().to_string());
+                bm.set_db_remaining(db_remaining.text().to_string());
                 bm.set_db_schema(db_schema.text().to_string());
                 bm.set_db_table(db_table.text().to_string());
                 bm.set_db_value(db_value.text().to_string());
