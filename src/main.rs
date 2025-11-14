@@ -158,6 +158,8 @@ fn build_ui(app: &Application) {
 
     button_bm.connect_clicked(glib::clone!(
         #[weak]
+        button_bm,
+        #[weak]
         button_ex,
         #[weak]
         buttoncontent_bm,
@@ -180,6 +182,7 @@ fn build_ui(app: &Application) {
         #[weak]
         toast_overlay,
         move |_| {
+            button_bm.set_sensitive(false);
             button_ex.set_visible(false);
             buttoncontent_ex.set_icon_name("task");
             let bm_clone = Rc::clone(&block_model);
@@ -214,12 +217,14 @@ fn build_ui(app: &Application) {
                     .await
                 {
                     Ok(_) => {
+                        button_bm.set_sensitive(true);
                         button_ex.set_visible(true);
                         buttoncontent_bm.set_icon_name("check");
                         toast_overlay.dismiss_all();
                         toast_overlay.add_toast(Toast::new("Block Model initialized."));
                     }
                     Err(e) => {
+                        button_bm.set_sensitive(true);
                         buttoncontent_bm.set_icon_name("task");
                         toast_overlay.dismiss_all();
                         if let Some(source) = e.source() {
@@ -242,10 +247,36 @@ fn build_ui(app: &Application) {
         #[weak]
         button_bm,
         #[weak]
-        toast_overlay,
-        #[strong]
+        button_bm_sa,
+        #[weak]
+        button_ex,
+        #[weak]
+        db_ore_lim,
+        #[weak]
+        db_ore_sap,
+        #[weak]
+        db_postfix,
+        #[weak]
+        db_remaining,
+        #[weak]
+        db_schema,
+        #[weak]
+        db_table,
+        #[weak]
+        db_value,
+        #[weak]
         view_stack,
         move |_| {
+            button_bm.set_sensitive(false);
+            button_bm_sa.set_sensitive(false);
+            button_ex.set_sensitive(false);
+            db_ore_lim.set_editable(false);
+            db_ore_sap.set_editable(false);
+            db_postfix.set_editable(false);
+            db_remaining.set_editable(false);
+            db_schema.set_editable(false);
+            db_table.set_editable(false);
+            db_value.set_editable(false);
             view_stack.add_titled_with_icon(
                 &box_page_simulated_annealing,
                 Some("page2"),
@@ -257,6 +288,8 @@ fn build_ui(app: &Application) {
     button_db.connect_clicked(glib::clone!(
         #[weak]
         button_bm,
+        #[weak]
+        button_db,
         #[weak]
         button_ex,
         #[weak]
@@ -290,6 +323,7 @@ fn build_ui(app: &Application) {
         #[weak]
         toast_overlay,
         move |_| {
+            button_db.set_sensitive(false);
             button_ex.set_visible(false);
             buttoncontent_bm.set_icon_name("task");
             buttoncontent_ex.set_icon_name("task");
@@ -317,10 +351,15 @@ fn build_ui(app: &Application) {
                     Ok(_) => {
                         button_bm.set_visible(true);
                         buttoncontent_db.set_icon_name("check");
+                        db_host.set_editable(false);
+                        db_name.set_editable(false);
+                        db_password.set_editable(false);
+                        db_user.set_editable(false);
                         toast_overlay.add_toast(Toast::new("Connection Successful"));
                     }
                     Err(e) => {
                         button_bm.set_visible(false);
+                        button_db.set_sensitive(true);
                         buttoncontent_db.set_icon_name("task");
                         if let Some(source) = e.source() {
                             toast_overlay.add_toast(Toast::new(
@@ -338,7 +377,11 @@ fn build_ui(app: &Application) {
     ));
     button_ex.connect_clicked(glib::clone!(
         #[weak]
+        button_bm,
+        #[weak]
         button_bm_sa,
+        #[weak]
+        button_ex,
         #[weak]
         buttoncontent_ex,
         #[weak]
@@ -354,6 +397,8 @@ fn build_ui(app: &Application) {
             spin_box.append(&spin_label);
             let spin_toast = Toast::builder().custom_title(&spin_box).timeout(0).build();
             toast_overlay.add_toast(spin_toast);
+            button_bm.set_sensitive(false);
+            button_ex.set_sensitive(false);
             let bm = Rc::clone(&block_model_clone_b);
             let flow = bm.borrow().get_maxflow();
             match flow {
@@ -375,12 +420,16 @@ fn build_ui(app: &Application) {
                         toast_overlay.add_toast(spin_toast);
                         match bm.borrow_mut().export_lom(&spin_label).await {
                             Ok(_) => {
+                                button_bm.set_sensitive(true);
+                                button_ex.set_sensitive(true);
                                 buttoncontent_ex.set_icon_name("check");
                                 toast_overlay.dismiss_all();
                                 toast_overlay.add_toast(Toast::new("Life of Mine Exported"));
                                 button_bm_sa.set_visible(true);
                             }
                             Err(e) => {
+                                button_bm.set_sensitive(true);
+                                button_ex.set_sensitive(true);
                                 buttoncontent_ex.set_icon_name("task");
                                 toast_overlay.dismiss_all();
                                 if let Some(source) = e.source() {
