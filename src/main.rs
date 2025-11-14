@@ -7,7 +7,9 @@ use adw::{
 };
 use block_model::{BlockModel, Config};
 use gtk::{
-    Box, Button, Label, ListBox, Orientation,
+    Box, Button, IconTheme, Label, ListBox, Orientation,
+    gdk::Display,
+    gio::{Resource, resources_register},
     glib::{self, ExitCode, MainContext},
 };
 use serde_json::from_str;
@@ -18,6 +20,10 @@ const SUB_TITLE: &str = "Life of Mine Optimizer";
 const TITLE: &str = "LOMOPTIM";
 
 fn build_ui(app: &Application) {
+    let display = Display::default().unwrap();
+    let theme = IconTheme::for_display(&display);
+    theme.add_resource_path("/com/gtk_rs/lomoptim/icons");
+
     let block_model = Rc::new(RefCell::new(BlockModel::new()));
     let block_model_clone_a = Rc::clone(&block_model);
     let block_model_clone_b = Rc::clone(&block_model);
@@ -43,19 +49,19 @@ fn build_ui(app: &Application) {
     let button_db = Button::new();
     let button_ex = Button::new();
     let buttoncontent_bm = ButtonContent::builder()
-        .icon_name("task-due-symbolic")
+        .icon_name("task")
         .label("Initialize Block Model")
         .build();
     let buttoncontent_bm_sa = ButtonContent::builder()
-        .icon_name("task-due-symbolic")
+        .icon_name("task")
         .label("Initialize LOM for Annual Slice")
         .build();
     let buttoncontent_db = ButtonContent::builder()
-        .icon_name("task-due-symbolic")
+        .icon_name("task")
         .label("Initialize DB Connection")
         .build();
     let buttoncontent_ex = ButtonContent::builder()
-        .icon_name("task-due-symbolic")
+        .icon_name("task")
         .label("Export Mineable Blocks")
         .build();
     let db_box = ListBox::new();
@@ -126,7 +132,7 @@ fn build_ui(app: &Application) {
         &box_page_block_model,
         Some("page1"),
         "Block Model Database",
-        "org.gnome.Boxes-symbolic",
+        "block",
     );
     view_stack.set_hexpand(true);
     view_stack.set_vexpand(true);
@@ -175,7 +181,7 @@ fn build_ui(app: &Application) {
         toast_overlay,
         move |_| {
             button_ex.set_visible(false);
-            buttoncontent_ex.set_icon_name("task-due-symbolic");
+            buttoncontent_ex.set_icon_name("task");
             let bm_clone = Rc::clone(&block_model);
             {
                 let mut bm = bm_clone.borrow_mut();
@@ -209,12 +215,12 @@ fn build_ui(app: &Application) {
                 {
                     Ok(_) => {
                         button_ex.set_visible(true);
-                        buttoncontent_bm.set_icon_name("checkbox-checked-symbolic");
+                        buttoncontent_bm.set_icon_name("check");
                         toast_overlay.dismiss_all();
                         toast_overlay.add_toast(Toast::new("Block Model initialized."));
                     }
                     Err(e) => {
-                        buttoncontent_bm.set_icon_name("task-due-symbolic");
+                        buttoncontent_bm.set_icon_name("task");
                         toast_overlay.dismiss_all();
                         if let Some(source) = e.source() {
                             toast_overlay.add_toast(Toast::new(
@@ -244,7 +250,7 @@ fn build_ui(app: &Application) {
                 &box_page_simulated_annealing,
                 Some("page2"),
                 "Simulated Annealing",
-                "arrows-loop-symbolic"
+                "sa"
             );
         }
     ));
@@ -285,8 +291,8 @@ fn build_ui(app: &Application) {
         toast_overlay,
         move |_| {
             button_ex.set_visible(false);
-            buttoncontent_bm.set_icon_name("task-due-symbolic");
-            buttoncontent_ex.set_icon_name("task-due-symbolic");
+            buttoncontent_bm.set_icon_name("task");
+            buttoncontent_ex.set_icon_name("task");
             let bm_clone = Rc::clone(&block_model_clone_a);
             {
                 let mut bm = bm_clone.borrow_mut();
@@ -310,12 +316,12 @@ fn build_ui(app: &Application) {
                 match bm_clone.borrow_mut().connect().await {
                     Ok(_) => {
                         button_bm.set_visible(true);
-                        buttoncontent_db.set_icon_name("checkbox-checked-symbolic");
+                        buttoncontent_db.set_icon_name("check");
                         toast_overlay.add_toast(Toast::new("Connection Successful"));
                     }
                     Err(e) => {
                         button_bm.set_visible(false);
-                        buttoncontent_db.set_icon_name("task-due-symbolic");
+                        buttoncontent_db.set_icon_name("task");
                         if let Some(source) = e.source() {
                             toast_overlay.add_toast(Toast::new(
                                 format!("Connection Failed: {}", source).as_str(),
@@ -369,13 +375,13 @@ fn build_ui(app: &Application) {
                         toast_overlay.add_toast(spin_toast);
                         match bm.borrow_mut().export_lom(&spin_label).await {
                             Ok(_) => {
-                                buttoncontent_ex.set_icon_name("checkbox-checked-symbolic");
+                                buttoncontent_ex.set_icon_name("check");
                                 toast_overlay.dismiss_all();
                                 toast_overlay.add_toast(Toast::new("Life of Mine Exported"));
                                 button_bm_sa.set_visible(true);
                             }
                             Err(e) => {
-                                buttoncontent_ex.set_icon_name("task-due-symbolic");
+                                buttoncontent_ex.set_icon_name("task");
                                 toast_overlay.dismiss_all();
                                 if let Some(source) = e.source() {
                                     toast_overlay.add_toast(Toast::new(
@@ -405,6 +411,11 @@ fn build_ui(app: &Application) {
 #[tokio::main]
 async fn main() -> ExitCode {
     let app = Application::builder().application_id(APP_ID).build();
+    if let Ok(resource) = Resource::load("data/resources.gresource") {
+        resources_register(&resource);
+    } else {
+        eprintln!("Failed to load resource");
+    }
     app.connect_activate(build_ui);
     app.run()
 }

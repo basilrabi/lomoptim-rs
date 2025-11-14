@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/com/gtk_rs/lomoptim/icons">
+    <file preprocess="xml-stripblanks">block-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">check-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">lomoptim-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">sa-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">task-symbolic.svg</file>
+  </gresource>
+</gresources>
