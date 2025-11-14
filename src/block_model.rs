@@ -1,5 +1,5 @@
-use chrono::Local;
 use crate::dinic::Dinic;
+use chrono::Local;
 use dirs::config_dir;
 use gtk::Label;
 use serde::{Deserialize, Serialize};
@@ -27,13 +27,13 @@ pub struct Block {
     dependencies: Vec<Weak<RefCell<Block>>>,
 
     // Dry weights of each rock type in the block
-    dmt_lim: f64,
-    dmt_rck: f64,
-    dmt_sap: f64,
+    dmt_lim: Option<f64>,
+    dmt_rck: Option<f64>,
+    dmt_sap: Option<f64>,
 
     // Elemental constituents of each rock type.
-    lim_ni: f64,
-    sap_ni: f64,
+    lim_ni: Option<f64>,
+    sap_ni: Option<f64>,
 
     // Over-all economic value of the block in Philippine Peso
     value: i64,
@@ -67,6 +67,8 @@ pub struct BlockModel {
 pub struct Config {
     pub db_host: Option<String>,
     pub db_name: Option<String>,
+    pub db_ore_lim: Option<String>,
+    pub db_ore_sap: Option<String>,
     pub db_password: Option<String>,
     pub db_postfix: Option<String>,
     pub db_remaining: Option<String>,
@@ -158,11 +160,13 @@ impl BlockModel {
                 let export: Vec<(i64, f64)> = reachable
                     .iter()
                     .zip(self.blocks.iter())
-                    .filter_map(
-                        |(&flag, block)| {
-                            if flag { Some((block.borrow().id, (block.borrow().value as f64) / 100.0)) } else { None }
-                        },
-                    )
+                    .filter_map(|(&flag, block)| {
+                        if flag {
+                            Some((block.borrow().id, (block.borrow().value as f64) / 100.0))
+                        } else {
+                            None
+                        }
+                    })
                     .collect();
                 let sink = client.copy_in(&sql).await?;
                 let writer = BinaryCopyInWriter::new(sink, &[Type::INT8, Type::FLOAT8]);
@@ -203,11 +207,6 @@ impl BlockModel {
                             select
                                 row_number() over(order by id) - 1 row_id,
                                 id::bigint,
-                                coalesce(dmt_lim * remaining, 0)::float8 dmt_lim,
-                                coalesce(dmt_rck * remaining, 0)::float8 dmt_rck,
-                                coalesce(dmt_sap * remaining, 0)::float8 dmt_sap,
-                                coalesce(lim_ni, 0)::float8 lim_ni,
-                                coalesce(sap_ni, 0)::float8 sap_ni,
                                 (({}) * 100.0)::bigint block_value,
                                 geom,
                                 geom_adjacent,
@@ -220,7 +219,7 @@ impl BlockModel {
                             value_field,
                             &self.get_schema(),
                             table,
-                            self.config.db_remaining.as_ref().unwrap()
+                            remaining
                         );
                         toast.set_label("Creating temporary table...");
                         _query = client.execute(sql.as_str(), &[]).await?;
@@ -276,11 +275,6 @@ impl BlockModel {
                             select
                                 id,
                                 row_id,
-                                dmt_lim,
-                                dmt_rck,
-                                dmt_sap,
-                                lim_ni,
-                                sap_ni,
                                 block_value
                             from \"{}\".lomoptim_{}
                             order by id
@@ -295,11 +289,11 @@ impl BlockModel {
                                 id: row.get("id"),
                                 row_id: row.get::<&str, i64>("row_id") as usize,
                                 dependencies: Vec::new(),
-                                dmt_lim: row.get("dmt_lim"),
-                                dmt_rck: row.get("dmt_rck"),
-                                dmt_sap: row.get("dmt_sap"),
-                                lim_ni: row.get("lim_ni"),
-                                sap_ni: row.get("sap_ni"),
+                                dmt_lim: None,
+                                dmt_rck: None,
+                                dmt_sap: None,
+                                lim_ni: None,
+                                sap_ni: None,
                                 value: row.get("block_value"),
                             };
                             self.blocks.push(Rc::new(RefCell::new(block)));
@@ -464,6 +458,22 @@ impl BlockModel {
         }
     }
 
+    pub fn set_db_ore_lim(&mut self, text: String) {
+        if text != "".to_string() {
+            self.config.db_ore_lim = Some(text);
+        } else {
+            self.config.db_ore_lim = None;
+        }
+    }
+
+    pub fn set_db_ore_sap(&mut self, text: String) {
+        if text != "".to_string() {
+            self.config.db_ore_sap = Some(text);
+        } else {
+            self.config.db_ore_sap = None;
+        }
+    }
+
     pub fn set_db_password(&mut self, text: String) {
         if text != "".to_string() {
             self.config.db_password = Some(text);
@@ -526,6 +536,8 @@ impl Config {
         Config {
             db_host: None,
             db_name: None,
+            db_ore_lim: None,
+            db_ore_sap: None,
             db_password: None,
             db_postfix: None,
             db_remaining: None,

@@ -22,7 +22,17 @@ fn build_ui(app: &Application) {
     let block_model_clone_a = Rc::clone(&block_model);
     let block_model_clone_b = Rc::clone(&block_model);
     let block_model_clone_c = Rc::clone(&block_model);
-    let box_page_block_model = Box::builder().orientation(Orientation::Vertical).build();
+    let box_page_block_model = Box::builder()
+        .orientation(Orientation::Vertical)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    let box_page_block_model_parameters = Box::builder()
+        .orientation(Orientation::Horizontal)
+        .hexpand(true)
+        .vexpand(true)
+        .spacing(12)
+        .build();
     let button_bm = Button::new();
     let button_db = Button::new();
     let button_ex = Button::new();
@@ -41,13 +51,18 @@ fn build_ui(app: &Application) {
     let db_box = ListBox::new();
     let db_host = EntryRow::builder().title("Database Hostname").build();
     let db_name = EntryRow::builder().title("Database Name").build();
+    let db_ore_lim = EntryRow::builder().title("Limonite Ore Field").build();
+    let db_ore_sap = EntryRow::builder().title("Sarolite Ore Field").build();
     let db_password = PasswordEntryRow::builder().title("Password").build();
-    let db_postfix = EntryRow::builder().title("Postfix of Exported Table").build();
+    let db_postfix = EntryRow::builder()
+        .title("Postfix of Exported Table")
+        .build();
     let db_remaining = EntryRow::builder().title("Block Remaining Field").build();
     let db_schema = EntryRow::builder().title("Schema Name").build();
     let db_table = EntryRow::builder().title("Table Name").build();
     let db_user = EntryRow::builder().title("Database User").build();
     let db_value = EntryRow::builder().title("Block Value Field").build();
+    let field_box = ListBox::new();
     let g_box = Box::builder().orientation(Orientation::Vertical).build();
     let header_bar = HeaderBar::new();
     let switcher = ViewSwitcher::new();
@@ -56,10 +71,12 @@ fn build_ui(app: &Application) {
     let view_stack = ViewStack::new();
     let window = ApplicationWindow::new(app);
 
-    box_page_block_model.append(&db_box);
+    box_page_block_model.append(&box_page_block_model_parameters);
     box_page_block_model.append(&button_db);
     box_page_block_model.append(&button_bm);
     box_page_block_model.append(&button_ex);
+    box_page_block_model_parameters.append(&db_box);
+    box_page_block_model_parameters.append(&field_box);
     button_bm.set_child(Some(&buttoncontent_bm));
     button_bm.set_visible(false);
     button_db.set_child(Some(&buttoncontent_db));
@@ -71,21 +88,35 @@ fn build_ui(app: &Application) {
     db_box.append(&db_name);
     db_box.append(&db_schema);
     db_box.append(&db_table);
-    db_box.append(&db_value);
-    db_box.append(&db_remaining);
-    db_box.append(&db_postfix);
+    db_box.set_hexpand(true);
+    db_box.set_size_request(330, -1);
+    db_box.set_vexpand(true);
+    field_box.append(&db_remaining);
+    field_box.append(&db_value);
+    field_box.append(&db_ore_lim);
+    field_box.append(&db_ore_sap);
+    field_box.append(&db_postfix);
+    field_box.set_hexpand(true);
+    field_box.set_size_request(460, -1);
+    field_box.set_vexpand(true);
     header_bar.pack_start(&switcher);
     header_bar.set_title_widget(Some(&title));
     g_box.append(&header_bar);
     g_box.append(&view_stack);
+    g_box.set_hexpand(true);
+    g_box.set_vexpand(true);
     switcher.set_stack(Some(&view_stack));
     toast_overlay.set_child(Some(&g_box));
+    toast_overlay.set_hexpand(true);
+    toast_overlay.set_vexpand(true);
     view_stack.add_titled_with_icon(
         &box_page_block_model,
         Some("page1"),
         "Block Model Database",
         "org.gnome.Boxes-symbolic",
     );
+    view_stack.set_hexpand(true);
+    view_stack.set_vexpand(true);
     window.set_content(Some(&toast_overlay));
 
     match read_to_string(block_model_clone_c.borrow_mut().config_path()) {
@@ -93,6 +124,8 @@ fn build_ui(app: &Application) {
             let json: Config = from_str(&path).expect("Config not parsed");
             db_host.set_text(&json.db_host.unwrap_or_else(|| "".to_string()));
             db_name.set_text(&json.db_name.unwrap_or_else(|| "".to_string()));
+            db_ore_lim.set_text(&json.db_ore_lim.unwrap_or_else(|| "".to_string()));
+            db_ore_sap.set_text(&json.db_ore_sap.unwrap_or_else(|| "".to_string()));
             db_password.set_text(&json.db_password.unwrap_or_else(|| "".to_string()));
             db_postfix.set_text(&json.db_postfix.unwrap_or_else(|| "".to_string()));
             db_remaining.set_text(&json.db_remaining.unwrap_or_else(|| "".to_string()));
@@ -112,6 +145,14 @@ fn build_ui(app: &Application) {
         #[weak]
         buttoncontent_ex,
         #[weak]
+        db_ore_lim,
+        #[weak]
+        db_ore_sap,
+        #[weak]
+        db_postfix,
+        #[weak]
+        db_remaining,
+        #[weak]
         db_schema,
         #[weak]
         db_table,
@@ -125,6 +166,8 @@ fn build_ui(app: &Application) {
             let bm_clone = Rc::clone(&block_model);
             {
                 let mut bm = bm_clone.borrow_mut();
+                bm.set_db_ore_lim(db_ore_lim.text().to_string());
+                bm.set_db_ore_sap(db_ore_sap.text().to_string());
                 bm.set_db_postfix(db_postfix.text().to_string());
                 bm.set_db_remaining(db_remaining.text().to_string());
                 bm.set_db_schema(db_schema.text().to_string());
@@ -190,7 +233,15 @@ fn build_ui(app: &Application) {
         #[weak]
         db_name,
         #[weak]
+        db_ore_lim,
+        #[weak]
+        db_ore_sap,
+        #[weak]
         db_password,
+        #[weak]
+        db_postfix,
+        #[weak]
+        db_remaining,
         #[weak]
         db_schema,
         #[weak]
@@ -210,7 +261,11 @@ fn build_ui(app: &Application) {
                 let mut bm = bm_clone.borrow_mut();
                 bm.set_db_host(db_host.text().to_string());
                 bm.set_db_name(db_name.text().to_string());
+                bm.set_db_ore_lim(db_ore_lim.text().to_string());
+                bm.set_db_ore_sap(db_ore_sap.text().to_string());
                 bm.set_db_password(db_password.text().to_string());
+                bm.set_db_postfix(db_postfix.text().to_string());
+                bm.set_db_remaining(db_remaining.text().to_string());
                 bm.set_db_schema(db_schema.text().to_string());
                 bm.set_db_table(db_table.text().to_string());
                 bm.set_db_user(db_user.text().to_string());
