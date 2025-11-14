@@ -33,12 +33,22 @@ fn build_ui(app: &Application) {
         .vexpand(true)
         .spacing(12)
         .build();
+    let box_page_simulated_annealing = Box::builder()
+        .orientation(Orientation::Vertical)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
     let button_bm = Button::new();
+    let button_bm_sa = Button::new();
     let button_db = Button::new();
     let button_ex = Button::new();
     let buttoncontent_bm = ButtonContent::builder()
         .icon_name("task-due-symbolic")
         .label("Initialize Block Model")
+        .build();
+    let buttoncontent_bm_sa = ButtonContent::builder()
+        .icon_name("task-due-symbolic")
+        .label("Initialize LOM for Annual Slice")
         .build();
     let buttoncontent_db = ButtonContent::builder()
         .icon_name("task-due-symbolic")
@@ -75,10 +85,13 @@ fn build_ui(app: &Application) {
     box_page_block_model.append(&button_db);
     box_page_block_model.append(&button_bm);
     box_page_block_model.append(&button_ex);
+    box_page_block_model.append(&button_bm_sa);
     box_page_block_model_parameters.append(&db_box);
     box_page_block_model_parameters.append(&field_box);
     button_bm.set_child(Some(&buttoncontent_bm));
     button_bm.set_visible(false);
+    button_bm_sa.set_child(Some(&buttoncontent_bm_sa));
+    button_bm_sa.set_visible(false);
     button_db.set_child(Some(&buttoncontent_db));
     button_ex.set_child(Some(&buttoncontent_ex));
     button_ex.set_visible(false);
@@ -217,6 +230,24 @@ fn build_ui(app: &Application) {
             });
         }
     ));
+    button_bm_sa.connect_clicked(glib::clone!(
+        #[strong]
+        box_page_simulated_annealing,
+        #[weak]
+        button_bm,
+        #[weak]
+        toast_overlay,
+        #[strong]
+        view_stack,
+        move |_| {
+            view_stack.add_titled_with_icon(
+                &box_page_simulated_annealing,
+                Some("page2"),
+                "Simulated Annealing",
+                "arrows-loop-symbolic"
+            );
+        }
+    ));
     button_db.connect_clicked(glib::clone!(
         #[weak]
         button_bm,
@@ -301,6 +332,8 @@ fn build_ui(app: &Application) {
     ));
     button_ex.connect_clicked(glib::clone!(
         #[weak]
+        button_bm_sa,
+        #[weak]
         buttoncontent_ex,
         #[weak]
         toast_overlay,
@@ -339,6 +372,7 @@ fn build_ui(app: &Application) {
                                 buttoncontent_ex.set_icon_name("checkbox-checked-symbolic");
                                 toast_overlay.dismiss_all();
                                 toast_overlay.add_toast(Toast::new("Life of Mine Exported"));
+                                button_bm_sa.set_visible(true);
                             }
                             Err(e) => {
                                 buttoncontent_ex.set_icon_name("task-due-symbolic");
