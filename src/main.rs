@@ -68,7 +68,7 @@ fn build_ui(app: &Application) {
     let db_host = EntryRow::builder().title("Database Hostname").build();
     let db_name = EntryRow::builder().title("Database Name").build();
     let db_ore_lim = EntryRow::builder().title("Limonite Ore Field").build();
-    let db_ore_sap = EntryRow::builder().title("Sarolite Ore Field").build();
+    let db_ore_sap = EntryRow::builder().title("Saprolite Ore Field").build();
     let db_password = PasswordEntryRow::builder().title("Password").build();
     let db_postfix = EntryRow::builder()
         .title("Postfix of Exported Table")
@@ -283,6 +283,7 @@ fn build_ui(app: &Application) {
                 "Simulated Annealing",
                 "sa"
             );
+            view_stack.set_visible_child_name("page2");
         }
     ));
     button_db.connect_clicked(glib::clone!(
@@ -400,17 +401,16 @@ fn build_ui(app: &Application) {
             button_bm.set_sensitive(false);
             button_ex.set_sensitive(false);
             let bm = Rc::clone(&block_model_clone_b);
-            let flow = bm.borrow().get_maxflow();
-            match flow {
-                Ok(cap) => {
-                    MainContext::default().spawn_local(async move {
+            MainContext::default().spawn_local(async move {
+                match bm.borrow().get_maxflow().await {
+                    Ok(cap) => {
                         let spinner = Spinner::new();
                         let spin_box = Box::builder()
                             .orientation(Orientation::Horizontal)
                             .spacing(12)
                             .build();
                         let spin_label = Label::new(Some(
-                            format!("Exporint LOM with max flow: {}", cap).as_str(),
+                            format!("Exporting LOM with max flow: {}", cap).as_str(),
                         ));
                         spin_box.append(&spinner);
                         spin_box.append(&spin_label);
@@ -418,7 +418,7 @@ fn build_ui(app: &Application) {
                             Toast::builder().custom_title(&spin_box).timeout(0).build();
                         toast_overlay.dismiss_all();
                         toast_overlay.add_toast(spin_toast);
-                        match bm.borrow_mut().export_lom(&spin_label).await {
+                        match bm.borrow().export_lom(&spin_label).await {
                             Ok(_) => {
                                 button_bm.set_sensitive(true);
                                 button_ex.set_sensitive(true);
@@ -443,14 +443,14 @@ fn build_ui(app: &Application) {
                                 }
                             }
                         }
-                    });
+                    }
+                    Err(e) => {
+                        toast_overlay.add_toast(Toast::new(
+                            format!("Max flow not computed: {}", e.to_string()).as_str(),
+                        ));
+                    }
                 }
-                Err(e) => {
-                    toast_overlay.add_toast(Toast::new(
-                        format!("Max flow not computed: {}", e.to_string()).as_str(),
-                    ));
-                }
-            }
+            });
         }
     ));
 

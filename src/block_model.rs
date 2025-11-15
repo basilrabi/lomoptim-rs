@@ -10,7 +10,9 @@ use std::{
     fs::{create_dir_all, write},
     path::PathBuf,
     rc::{Rc, Weak},
+    sync::{Arc, Mutex},
 };
+use tokio::task::spawn_blocking;
 use tokio_postgres::{
     Client, NoTls,
     binary_copy::BinaryCopyInWriter,
@@ -48,7 +50,7 @@ pub struct BlockModel {
     config: Config,
 
     // Used for max flow - min cut algorithm
-    graph: Option<Rc<RefCell<Dinic<i64>>>>,
+    graph: Option<Arc<Mutex<Dinic<i64>>>>,
 
     // Required annual production per rock type in wet metric ton
     minimum_production: Vec<f64>,
@@ -97,7 +99,7 @@ impl BlockModel {
                 }
             }
         }
-        self.graph = Some(Rc::new(RefCell::new(graph)));
+        self.graph = Some(Arc::new(Mutex::new(graph)));
         Ok(())
     }
 
@@ -116,7 +118,7 @@ impl BlockModel {
         }
     }
 
-    pub async fn export_lom(&mut self, toast: &Label) -> Result<(), Box<dyn Error>> {
+    pub async fn export_lom(&self, toast: &Label) -> Result<(), Box<dyn Error>> {
         if let Some(client) = &self.db_client {
             if let Some(graph) = &self.graph {
                 toast.set_label("Clearing export table...");
@@ -156,7 +158,12 @@ impl BlockModel {
                     self.config.db_postfix.as_ref().unwrap()
                 );
                 toast.set_label("Exporting Life of Mine...");
-                let reachable = graph.borrow_mut().min_cut(self.blocks.len());
+                let graph_clone = Arc::clone(graph);
+                let block_len = self.blocks.len();
+                let reachable = spawn_blocking(move || {
+                    let mut_graph = graph_clone.lock().unwrap();
+                    mut_graph.min_cut(block_len)
+                }).await?;
                 let export: Vec<(i64, f64)> = reachable
                     .iter()
                     .zip(self.blocks.iter())
@@ -183,6 +190,20 @@ impl BlockModel {
             }
         } else {
             Err("Client error.".into())
+        }
+    }
+
+    pub async fn get_maxflow(&self) -> Result<i64, Box<dyn Error>> {
+        if let Some(graph) = &self.graph {
+            let graph_clone = Arc::clone(graph);
+            let block_len = self.blocks.len();
+            let flow = spawn_blocking(move || {
+                let mut mut_graph = graph_clone.lock().unwrap();
+                mut_graph.flow(block_len, block_len + 1)
+            }).await?;
+            Ok(flow)
+        } else {
+            Err("Graph does not exist.".into())
         }
     }
 
@@ -401,16 +422,6 @@ impl BlockModel {
             }
         } else {
             None
-        }
-    }
-
-    pub fn get_maxflow(&self) -> Result<i64, Box<dyn Error>> {
-        if let Some(graph) = &self.graph {
-            let mut mut_graph = graph.borrow_mut();
-            let flow = mut_graph.flow(self.blocks.len(), self.blocks.len() + 1);
-            Ok(flow)
-        } else {
-            Err("Graph does not exist.".into())
         }
     }
 
