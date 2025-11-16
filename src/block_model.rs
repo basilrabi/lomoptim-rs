@@ -34,11 +34,19 @@ pub struct Block {
     dmt_sap: Option<f64>,
 
     // Elemental constituents of each rock type.
-    lim_ni: Option<f64>,
-    sap_ni: Option<f64>,
+    ni_lim: Option<f64>,
+    ni_sap: Option<f64>,
+
+    // Flag whether the material will be treated as ore
+    ore_lim: bool,
+    ore_sap: bool,
+
+    // Priority rank of excavation.
+    // Lower number means higher priority.
+    rank: Option<i64>,
 
     // Over-all economic value of the block in Philippine Peso
-    value: i64,
+    value: Option<i64>,
 }
 
 // A 3D representation of a mineral reserve
@@ -73,6 +81,7 @@ pub struct Config {
     pub db_ore_sap: Option<String>,
     pub db_password: Option<String>,
     pub db_postfix: Option<String>,
+    pub db_rank: Option<String>,
     pub db_remaining: Option<String>,
     pub db_schema: Option<String>,
     pub db_table: Option<String>,
@@ -81,15 +90,139 @@ pub struct Config {
 }
 
 impl BlockModel {
+    async fn build_block_dependency(&self, toast: &Label) -> Result<(), Box<dyn Error>> {
+        let client = &self.db_client.as_ref().unwrap();
+        let mut sql = format!(
+            "
+            select
+                tab_a.row_id block_id,
+                tab_b.row_id requirement_id
+            from \"{}\".\"lomoptim_{}\" tab_a,
+                \"{}\".\"lomoptim_{}\" tab_b
+            where tab_a.geom && tab_b.geom
+                and tab_a.bench + 3 =  tab_b.bench
+            ",
+            &self.get_schema(),
+            whoami::username(),
+            &self.get_schema(),
+            whoami::username()
+        );
+        toast.set_label("Importing block dependency (above)...");
+        let mut rows = client.query(sql.as_str(), &[]).await?;
+        for row in rows {
+            let block_id = row.get::<&str, i64>("block_id") as usize;
+            let req_id = row.get::<&str, i64>("requirement_id") as usize;
+            let block: Rc<RefCell<Block>> = Rc::clone(&self.blocks[block_id]);
+            let requirement: Rc<RefCell<Block>> = Rc::clone(&self.blocks[req_id]);
+            block
+                .borrow_mut()
+                .dependencies
+                .push(Rc::downgrade(&requirement));
+        }
+        sql = format!(
+            "
+            select
+                tab_a.row_id block_id,
+                tab_b.row_id requirement_id
+            from \"{}\".\"lomoptim_{}\" tab_a,
+                \"{}\".\"lomoptim_{}\" tab_b
+            where tab_a.geom && tab_b.geom_adjacent
+                and st_overlaps(tab_a.geom, tab_b.geom_adjacent)
+                and tab_a.bench + 9 =  tab_b.bench
+            ",
+            &self.get_schema(),
+            whoami::username(),
+            &self.get_schema(),
+            whoami::username()
+        );
+        toast.set_label("Importing block dependency (high wall)...");
+        rows = client.query(sql.as_str(), &[]).await?;
+        for row in rows {
+            let block_id = row.get::<&str, i64>("block_id") as usize;
+            let req_id = row.get::<&str, i64>("requirement_id") as usize;
+            let block: Rc<RefCell<Block>> = Rc::clone(&self.blocks[block_id]);
+            let requirement: Rc<RefCell<Block>> = Rc::clone(&self.blocks[req_id]);
+            block
+                .borrow_mut()
+                .dependencies
+                .push(Rc::downgrade(&requirement));
+        }
+        Ok(())
+    }
+
+    async fn drop_temporary_table(&self, toast: &Label) -> Result<(), Box<dyn Error>> {
+        let client = &self.db_client.as_ref().unwrap();
+        let sql = format!(
+            "drop table if exists \"{}\".\"lomoptim_{}\"",
+            &self.get_schema(),
+            whoami::username()
+        );
+        toast.set_label("Dropping temporary table...");
+        let _ = client.execute(sql.as_str(), &[]).await?;
+        Ok(())
+    }
+
+    async fn index_table(&self, toast: &Label) -> Result<(), Box<dyn Error>> {
+        let client = &self.db_client.as_ref().unwrap();
+        let mut sql = format!(
+            "create unique index \"lomoptim_{}_rid\" on \"{}\".\"lomoptim_{}\" (row_id)",
+            whoami::username(),
+            &self.get_schema(),
+            whoami::username()
+        );
+        toast.set_label("Creating unique index for row_id...");
+        let mut _query = client.execute(sql.as_str(), &[]).await?;
+        sql = format!(
+            "create unique index \"lomoptim_{}_idx\" on \"{}\".\"lomoptim_{}\" (id)",
+            whoami::username(),
+            &self.get_schema(),
+            whoami::username()
+        );
+        toast.set_label("Creating unique index for id...");
+        _query = client.execute(sql.as_str(), &[]).await?;
+        sql = format!(
+            "create index \"lomoptim_{}_gix\" on \"{}\".\"lomoptim_{}\" using gist(geom)",
+            whoami::username(),
+            &self.get_schema(),
+            whoami::username()
+        );
+        toast.set_label("Creating gist index for geom...");
+        _query = client.execute(sql.as_str(), &[]).await?;
+        sql = format!(
+            "create index \"lomoptim_{}_gix_area\" on \"{}\".\"lomoptim_{}\" using gist(geom_adjacent)",
+            whoami::username(),
+            &self.get_schema(),
+            whoami::username()
+        );
+        toast.set_label("Creating gist index for geom_adjacent...");
+        _query = client.execute(sql.as_str(), &[]).await?;
+        sql = format!(
+            "create index \"lomoptim_{}_bench\" on \"{}\".\"lomoptim_{}\" (bench)",
+            whoami::username(),
+            &self.get_schema(),
+            whoami::username()
+        );
+        toast.set_label("Creating index for bench...");
+        _query = client.execute(sql.as_str(), &[]).await?;
+        sql = format!(
+            "vacuum analyze \"{}\".\"lomoptim_{}\"",
+            &self.get_schema(),
+            whoami::username()
+        );
+        toast.set_label("Performing vacuum analyze...");
+        _query = client.execute(sql.as_str(), &[]).await?;
+        Ok(())
+    }
+
     fn initialize_graph(&mut self) -> Result<(), Box<dyn Error>> {
         let mut graph: Dinic<i64> = Dinic::new(self.blocks.len() + 2);
         let source = self.blocks.len();
         let sink = self.blocks.len() + 1;
         for block in &self.blocks {
-            if block.borrow().value > 0 {
-                graph.add_edge(source, block.borrow().row_id, block.borrow().value);
-            } else if block.borrow().value < 0 {
-                graph.add_edge(block.borrow().row_id, sink, -block.borrow().value);
+            if block.borrow().value.unwrap() > 0 {
+                graph.add_edge(source, block.borrow().row_id, block.borrow().value.unwrap());
+            } else if block.borrow().value.unwrap() < 0 {
+                graph.add_edge(block.borrow().row_id, sink, -block.borrow().value.unwrap());
             }
             for dep in &block.borrow().dependencies {
                 if let Some(dep_strong) = dep.upgrade() {
@@ -119,266 +252,162 @@ impl BlockModel {
     }
 
     pub async fn export_lom(&self, toast: &Label) -> Result<(), Box<dyn Error>> {
-        if let Some(client) = &self.db_client {
-            if let Some(graph) = &self.graph {
-                toast.set_label("Clearing export table...");
-                let mut sql = format!(
-                    "drop table if exists \"{}\".\"lomoptim_{}_{}\"",
-                    &self.get_schema(),
-                    whoami::username(),
-                    self.config.db_postfix.as_ref().unwrap()
-                );
-                let mut _query = client.execute(sql.as_str(), &[]).await?;
-                sql = format!(
-                    "
-                    create table \"{}\".\"lomoptim_{}_{}\" (
-                        id bigint primary key,
-                        value double precision
-                    )
-                    ",
-                    &self.get_schema(),
-                    whoami::username(),
-                    self.config.db_postfix.as_ref().unwrap()
-                );
-                toast.set_label("Creating export table...");
-                _query = client.execute(sql.as_str(), &[]).await?;
-                sql = format!(
-                    "comment on table \"{}\".\"lomoptim_{}_{}\" is '{}: {}'",
-                    &self.get_schema(),
-                    whoami::username(),
-                    self.config.db_postfix.as_ref().unwrap(),
-                    &self.timestamp,
-                    self.config.db_value.as_ref().unwrap()
-                );
-                _query = client.execute(sql.as_str(), &[]).await?;
-                sql = format!(
-                    "copy \"{}\".\"lomoptim_{}_{}\" (id, value) from stdin binary",
-                    &self.get_schema(),
-                    whoami::username(),
-                    self.config.db_postfix.as_ref().unwrap()
-                );
-                toast.set_label("Exporting Life of Mine...");
-                let graph_clone = Arc::clone(graph);
-                let block_len = self.blocks.len();
-                let reachable = spawn_blocking(move || {
-                    let mut_graph = graph_clone.lock().unwrap();
-                    mut_graph.min_cut(block_len)
-                }).await?;
-                let export: Vec<(i64, f64)> = reachable
-                    .iter()
-                    .zip(self.blocks.iter())
-                    .filter_map(|(&flag, block)| {
-                        if flag {
-                            Some((block.borrow().id, (block.borrow().value as f64) / 100.0))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                let sink = client.copy_in(&sql).await?;
-                let writer = BinaryCopyInWriter::new(sink, &[Type::INT8, Type::FLOAT8]);
-                let mut writer = Box::pin(writer);
-                for item in export {
-                    let id: &(dyn ToSql + Sync) = &item.0;
-                    let value: &(dyn ToSql + Sync) = &item.1;
-                    writer.as_mut().write(&[id, value]).await?;
+        let client = &self.db_client.as_ref().unwrap();
+        let graph = &self.graph.as_ref().unwrap();
+        toast.set_label("Clearing export table...");
+        let mut sql = format!(
+            "drop table if exists \"{}\".\"lomoptim_{}_{}\"",
+            &self.get_schema(),
+            whoami::username(),
+            self.config.db_postfix.as_ref().unwrap()
+        );
+        let mut _query = client.execute(sql.as_str(), &[]).await?;
+        sql = format!(
+            "
+            create table \"{}\".\"lomoptim_{}_{}\" (
+                id bigint primary key,
+                value double precision
+            )
+            ",
+            &self.get_schema(),
+            whoami::username(),
+            self.config.db_postfix.as_ref().unwrap()
+        );
+        toast.set_label("Creating export table...");
+        _query = client.execute(sql.as_str(), &[]).await?;
+        sql = format!(
+            "comment on table \"{}\".\"lomoptim_{}_{}\" is '{}: {}'",
+            &self.get_schema(),
+            whoami::username(),
+            self.config.db_postfix.as_ref().unwrap(),
+            &self.timestamp,
+            self.config.db_value.as_ref().unwrap()
+        );
+        _query = client.execute(sql.as_str(), &[]).await?;
+        sql = format!(
+            "copy \"{}\".\"lomoptim_{}_{}\" (id, value) from stdin binary",
+            &self.get_schema(),
+            whoami::username(),
+            self.config.db_postfix.as_ref().unwrap()
+        );
+        toast.set_label("Exporting Life of Mine...");
+        let graph_clone = Arc::clone(graph);
+        let block_len = self.blocks.len();
+        let reachable = spawn_blocking(move || {
+            let mut_graph = graph_clone.lock().unwrap();
+            mut_graph.min_cut(block_len)
+        })
+        .await?;
+        let export: Vec<(i64, f64)> = reachable
+            .iter()
+            .zip(self.blocks.iter())
+            .filter_map(|(&flag, block)| {
+                if flag {
+                    Some((
+                        block.borrow().id,
+                        (block.borrow().value.unwrap() as f64) / 100.0,
+                    ))
+                } else {
+                    None
                 }
-                writer.as_mut().finish().await?;
-                Ok(())
-            } else {
-                Err("Graph does not exists.".into())
-            }
-        } else {
-            Err("Client error.".into())
+            })
+            .collect();
+        let sink = client.copy_in(&sql).await?;
+        let writer = BinaryCopyInWriter::new(sink, &[Type::INT8, Type::FLOAT8]);
+        let mut writer = Box::pin(writer);
+        for item in export {
+            let id: &(dyn ToSql + Sync) = &item.0;
+            let value: &(dyn ToSql + Sync) = &item.1;
+            writer.as_mut().write(&[id, value]).await?;
         }
+        writer.as_mut().finish().await?;
+        sql = format!(
+            "vacuum analyze \"{}\".\"lomoptim_{}_{}\"",
+            &self.get_schema(),
+            whoami::username(),
+            self.config.db_postfix.as_ref().unwrap()
+        );
+        _query = client.execute(sql.as_str(), &[]).await?;
+        Ok(())
     }
 
     pub async fn get_maxflow(&self) -> Result<i64, Box<dyn Error>> {
-        if let Some(graph) = &self.graph {
-            let graph_clone = Arc::clone(graph);
-            let block_len = self.blocks.len();
-            let flow = spawn_blocking(move || {
-                let mut mut_graph = graph_clone.lock().unwrap();
-                mut_graph.flow(block_len, block_len + 1)
-            }).await?;
-            Ok(flow)
-        } else {
-            Err("Graph does not exist.".into())
-        }
+        let graph = &self.graph.as_ref().unwrap();
+        let graph_clone = Arc::clone(graph);
+        let block_len = self.blocks.len();
+        let flow = spawn_blocking(move || {
+            let mut mut_graph = graph_clone.lock().unwrap();
+            mut_graph.flow(block_len, block_len + 1)
+        })
+        .await?;
+        Ok(flow)
     }
 
     pub async fn initialize_blockmodel(&mut self, toast: &Label) -> Result<(), Box<dyn Error>> {
         let _ = self.blocks.clear();
+        let client = &self.db_client.as_ref().unwrap();
         let local = Local::now();
         self.timestamp = local.format("%Y-%m-%d %H:%M:%S").to_string();
         if let Some(table) = &self.config.db_table {
             if let Some(value_field) = &self.config.db_value {
                 if let Some(remaining) = &self.config.db_remaining {
-                    if let Some(client) = &self.db_client {
-                        let mut sql = format!(
-                            "drop table if exists \"{}\".lomoptim_{}",
-                            &self.get_schema(),
-                            whoami::username()
-                        );
-                        toast.set_label("Clearing temporary table...");
-                        let mut _query = client.execute(sql.as_str(), &[]).await?;
-                        sql = format!(
-                            "
-                            create table \"{}\".lomoptim_{} as
-                            select
-                                row_number() over(order by id) - 1 row_id,
-                                id::bigint,
-                                (({}) * 100.0)::bigint block_value,
-                                geom,
-                                geom_adjacent,
-                                bench
-                            from \"{}\".\"{}\"
-                            where {} > 0
-                            ",
-                            &self.get_schema(),
-                            whoami::username(),
-                            value_field,
-                            &self.get_schema(),
-                            table,
-                            remaining
-                        );
-                        toast.set_label("Creating temporary table...");
-                        _query = client.execute(sql.as_str(), &[]).await?;
-                        sql = format!(
-                            "create unique index lomoptim_{}_rid on \"{}\".lomoptim_{} (row_id)",
-                            whoami::username(),
-                            &self.get_schema(),
-                            whoami::username()
-                        );
-                        toast.set_label("Creating unique index for row_id...");
-                        _query = client.execute(sql.as_str(), &[]).await?;
-                        sql = format!(
-                            "create unique index lomoptim_{}_idx on \"{}\".lomoptim_{} (id)",
-                            whoami::username(),
-                            &self.get_schema(),
-                            whoami::username()
-                        );
-                        toast.set_label("Creating unique index for id...");
-                        _query = client.execute(sql.as_str(), &[]).await?;
-                        sql = format!(
-                            "create index lomoptim_{}_gix on \"{}\".lomoptim_{} using gist(geom)",
-                            whoami::username(),
-                            &self.get_schema(),
-                            whoami::username()
-                        );
-                        toast.set_label("Creating gist index for geom...");
-                        _query = client.execute(sql.as_str(), &[]).await?;
-                        sql = format!(
-                            "create index lomoptim_{}_gix_area on \"{}\".lomoptim_{} using gist(geom_adjacent)",
-                            whoami::username(),
-                            &self.get_schema(),
-                            whoami::username()
-                        );
-                        toast.set_label("Creating gist index for geom_adjacent...");
-                        _query = client.execute(sql.as_str(), &[]).await?;
-                        sql = format!(
-                            "create index lomoptim_{}_bench on \"{}\".lomoptim_{} (bench)",
-                            whoami::username(),
-                            &self.get_schema(),
-                            whoami::username()
-                        );
-                        toast.set_label("Creating index for bench...");
-                        _query = client.execute(sql.as_str(), &[]).await?;
-                        sql = format!(
-                            "vacuum analyze \"{}\".lomoptim_{}",
-                            &self.get_schema(),
-                            whoami::username()
-                        );
-                        toast.set_label("Performing vacuum analyze...");
-                        _query = client.execute(sql.as_str(), &[]).await?;
-                        sql = format!(
-                            "
-                            select
-                                id,
-                                row_id,
-                                block_value
-                            from \"{}\".lomoptim_{}
-                            order by id
-                            ",
-                            &self.get_schema(),
-                            whoami::username()
-                        );
-                        toast.set_label("Importing block data...");
-                        let mut rows = client.query(sql.as_str(), &[]).await?;
-                        for row in rows {
-                            let block = Block {
-                                id: row.get("id"),
-                                row_id: row.get::<&str, i64>("row_id") as usize,
-                                dependencies: Vec::new(),
-                                dmt_lim: None,
-                                dmt_rck: None,
-                                dmt_sap: None,
-                                lim_ni: None,
-                                sap_ni: None,
-                                value: row.get("block_value"),
-                            };
-                            self.blocks.push(Rc::new(RefCell::new(block)));
-                        }
-
-                        sql = format!(
-                            "
-                            select
-                                tab_a.row_id block_id,
-                                tab_b.row_id requirement_id
-                            from \"{}\".lomoptim_{} tab_a,
-                                \"{}\".lomoptim_{} tab_b
-                            where tab_a.geom && tab_b.geom
-                                and tab_a.bench + 3 = tab_b.bench
-                            ",
-                            &self.get_schema(),
-                            whoami::username(),
-                            &self.get_schema(),
-                            whoami::username()
-                        );
-                        toast.set_label("Importing block dependency (above)...");
-                        rows = client.query(sql.as_str(), &[]).await?;
-                        for row in rows {
-                            let block_id = row.get::<&str, i64>("block_id") as usize;
-                            let req_id = row.get::<&str, i64>("requirement_id") as usize;
-                            let block: Rc<RefCell<Block>> = Rc::clone(&self.blocks[block_id]);
-                            let requirement: Rc<RefCell<Block>> = Rc::clone(&self.blocks[req_id]);
-                            block
-                                .borrow_mut()
-                                .dependencies
-                                .push(Rc::downgrade(&requirement));
-                        }
-                        sql = format!(
-                            "
-                            select
-                                tab_a.row_id block_id,
-                                tab_b.row_id requirement_id
-                            from \"{}\".lomoptim_{} tab_a,
-                                \"{}\".lomoptim_{} tab_b
-                            where tab_a.geom && tab_b.geom_adjacent
-                                and st_overlaps(tab_a.geom, tab_b.geom_adjacent)
-                                and tab_a.bench + 9 = tab_b.bench
-                            ",
-                            &self.get_schema(),
-                            whoami::username(),
-                            &self.get_schema(),
-                            whoami::username()
-                        );
-                        toast.set_label("Importing block dependency (high wall)...");
-                        rows = client.query(sql.as_str(), &[]).await?;
-                        for row in rows {
-                            let block_id = row.get::<&str, i64>("block_id") as usize;
-                            let req_id = row.get::<&str, i64>("requirement_id") as usize;
-                            let block: Rc<RefCell<Block>> = Rc::clone(&self.blocks[block_id]);
-                            let requirement: Rc<RefCell<Block>> = Rc::clone(&self.blocks[req_id]);
-                            block
-                                .borrow_mut()
-                                .dependencies
-                                .push(Rc::downgrade(&requirement));
-                        }
-                        self.initialize_graph()
-                    } else {
-                        Err("No database connection established.".into())
+                    let _ = &self.drop_temporary_table(toast).await?;
+                    let mut sql = format!(
+                        "
+                        create table \"{}\".\"lomoptim_{}\" as
+                        select
+                            row_number() over(order by id) - 1 row_id,
+                            id::bigint,
+                            (({}) * 100.0)::bigint block_value,
+                            geom,
+                            geom_adjacent,
+                            bench
+                        from \"{}\".\"{}\"
+                        where {} > 0
+                        ",
+                        &self.get_schema(),
+                        whoami::username(),
+                        value_field,
+                        &self.get_schema(),
+                        table,
+                        remaining
+                    );
+                    toast.set_label("Creating temporary table...");
+                    let _query = client.execute(sql.as_str(), &[]).await?;
+                    _ = &self.index_table(toast).await?;
+                    sql = format!(
+                        "
+                        select
+                            id,
+                            row_id,
+                            block_value
+                        from \"{}\".\"lomoptim_{}\"
+                        order by id
+                        ",
+                        &self.get_schema(),
+                        whoami::username()
+                    );
+                    toast.set_label("Importing block data...");
+                    let rows = client.query(sql.as_str(), &[]).await?;
+                    for row in rows {
+                        let block = Block {
+                            id: row.get("id"),
+                            row_id: row.get::<&str, i64>("row_id") as usize,
+                            dependencies: Vec::new(),
+                            dmt_lim: None,
+                            dmt_rck: None,
+                            dmt_sap: None,
+                            ni_lim: None,
+                            ni_sap: None,
+                            ore_lim: false,
+                            ore_sap: false,
+                            rank: None,
+                            value: Some(row.get("block_value")),
+                        };
+                        self.blocks.push(Rc::new(RefCell::new(block)));
                     }
+                    _ = &self.build_block_dependency(toast).await?;
+                    self.initialize_graph()
                 } else {
                     Err("Remaining field is empty.".into())
                 }
@@ -387,6 +416,111 @@ impl BlockModel {
             }
         } else {
             Err("Table name is empty.".into())
+        }
+    }
+
+    pub async fn initialize_blockmodel_sa(&mut self, toast: &Label) -> Result<(), Box<dyn Error>> {
+        let _ = self.blocks.clear();
+        let client = &self.db_client.as_ref().unwrap();
+        let local = Local::now();
+        let remaining = &self.config.db_remaining.as_ref().unwrap();
+        let table = &self.config.db_table.as_ref().unwrap();
+        self.timestamp = local.format("%Y-%m-%d %H:%M:%S").to_string();
+        if let Some(ore_lim) = &self.config.db_ore_lim {
+            if let Some(ore_sap) = &self.config.db_ore_sap {
+                if let Some(rank) = &self.config.db_rank {
+                    let mut sql = format!(
+                        "drop table if exists \"{}\".\"lomoptim_{}\"",
+                        &self.get_schema(),
+                        whoami::username()
+                    );
+                    toast.set_label("Clearing temporary table...");
+                    let mut _query = client.execute(sql.as_str(), &[]).await?;
+                    sql = format!(
+                        "
+                        create table \"{}\".\"lomoptim_{}\" as
+                        select
+                            row_number() over(order by bm.id) - 1 row_id,
+                            bm.id::bigint,
+                            (({}) * dmt_lim)::double precision dmt_lim,
+                            (({}) * dmt_sap)::double precision dmt_rck,
+                            (({}) * dmt_sap)::double precision dmt_sap,
+                            lim_ni::double precision,
+                            sap_ni::double precision,
+                            geom,
+                            geom_adjacent,
+                            bench,
+                            ({})::boolean ore_lim,
+                            ({})::boolean ore_sap,
+                            ({})::bigint mining_rank
+                        from \"{}\".\"{}\" bm,
+                            \"{}\".\"lomoptim_{}_{}\" lom
+                        where bm.id = lom.id
+                        ",
+                        &self.get_schema(),
+                        whoami::username(),
+                        remaining,
+                        remaining,
+                        remaining,
+                        ore_lim,
+                        ore_sap,
+                        rank,
+                        &self.get_schema(),
+                        table,
+                        &self.get_schema(),
+                        whoami::username(),
+                        self.config.db_postfix.as_ref().unwrap()
+                    );
+                    toast.set_label("Creating temporary table...");
+                    _query = client.execute(sql.as_str(), &[]).await?;
+                    let _ = &self.index_table(toast).await?;
+                    sql = format!(
+                        "
+                        select
+                            id,
+                            row_id,
+                            dmt_lim,
+                            dmt_rck,
+                            dmt_sap,
+                            lim_ni,
+                            sap_ni,
+                            ore_lim,
+                            ore_sap,
+                            coalesce(mining_rank, (max(mining_rank) over() + 1)) as mining_rank
+                        from \"{}\".lomoptim_{}
+                        order by id
+                        ",
+                        &self.get_schema(),
+                        whoami::username()
+                    );
+                    toast.set_label("Importing block data...");
+                    let rows = client.query(sql.as_str(), &[]).await?;
+                    for row in rows {
+                        let block = Block {
+                            id: row.get("id"),
+                            row_id: row.get::<&str, i64>("row_id") as usize,
+                            dependencies: Vec::new(),
+                            dmt_lim: Some(row.get("dmt_lim")),
+                            dmt_rck: Some(row.get("dmt_rck")),
+                            dmt_sap: Some(row.get("dmt_sap")),
+                            ni_lim: Some(row.get("lim_ni")),
+                            ni_sap: Some(row.get("sap_ni")),
+                            ore_lim: row.get("ore_lim"),
+                            ore_sap: row.get("ore_sap"),
+                            rank: Some(row.get("mining_rank")),
+                            value: None,
+                        };
+                        self.blocks.push(Rc::new(RefCell::new(block)));
+                    }
+                    Ok(())
+                } else {
+                    Err("Minining Rank Field not set.".into())
+                }
+            } else {
+                Err("Saprolite Ore Field empty.".into())
+            }
+        } else {
+            Err("Limonite Ore Field empty.".into())
         }
     }
 
@@ -501,6 +635,14 @@ impl BlockModel {
         }
     }
 
+    pub fn set_db_rank(&mut  self, text: String) {
+        if text != "".to_string() {
+            self.config.db_rank = Some(text);
+        } else {
+            self.config.db_rank = None;
+        }
+    }
+
     pub fn set_db_remaining(&mut self, text: String) {
         if text != "".to_string() {
             self.config.db_remaining = Some(text);
@@ -551,6 +693,7 @@ impl Config {
             db_ore_sap: None,
             db_password: None,
             db_postfix: None,
+            db_rank: None,
             db_remaining: None,
             db_schema: None,
             db_table: None,

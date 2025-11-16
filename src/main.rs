@@ -28,6 +28,7 @@ fn build_ui(app: &Application) {
     let block_model_clone_a = Rc::clone(&block_model);
     let block_model_clone_b = Rc::clone(&block_model);
     let block_model_clone_c = Rc::clone(&block_model);
+    let block_model_clone_d = Rc::clone(&block_model);
     let box_page_block_model = Box::builder()
         .orientation(Orientation::Vertical)
         .hexpand(true)
@@ -73,6 +74,7 @@ fn build_ui(app: &Application) {
     let db_postfix = EntryRow::builder()
         .title("Postfix of Exported Table")
         .build();
+    let db_rank = EntryRow::builder().title("Mining Rank Field").build();
     let db_remaining = EntryRow::builder().title("Block Remaining Field").build();
     let db_schema = EntryRow::builder().title("Schema Name").build();
     let db_table = EntryRow::builder().title("Table Name").build();
@@ -112,6 +114,7 @@ fn build_ui(app: &Application) {
     db_box.set_vexpand(true);
     field_box.append(&db_remaining);
     field_box.append(&db_value);
+    field_box.append(&db_rank);
     field_box.append(&db_ore_lim);
     field_box.append(&db_ore_sap);
     field_box.append(&db_postfix);
@@ -134,6 +137,12 @@ fn build_ui(app: &Application) {
         "Block Model Database",
         "block",
     );
+    view_stack.add_titled_with_icon(
+        &box_page_simulated_annealing,
+        Some("page2"),
+        "Simulated Annealing",
+        "sa",
+    );
     view_stack.set_hexpand(true);
     view_stack.set_vexpand(true);
     window.set_content(Some(&toast_overlay));
@@ -147,6 +156,7 @@ fn build_ui(app: &Application) {
             db_ore_sap.set_text(&json.db_ore_sap.unwrap_or_else(|| "".to_string()));
             db_password.set_text(&json.db_password.unwrap_or_else(|| "".to_string()));
             db_postfix.set_text(&json.db_postfix.unwrap_or_else(|| "".to_string()));
+            db_rank.set_text(&json.db_rank.unwrap_or_else(|| "".to_string()));
             db_remaining.set_text(&json.db_remaining.unwrap_or_else(|| "".to_string()));
             db_schema.set_text(&json.db_schema.unwrap_or_else(|| "".to_string()));
             db_table.set_text(&json.db_table.unwrap_or_else(|| "".to_string()));
@@ -160,6 +170,8 @@ fn build_ui(app: &Application) {
         #[weak]
         button_bm,
         #[weak]
+        button_bm_sa,
+        #[weak]
         button_ex,
         #[weak]
         buttoncontent_bm,
@@ -172,6 +184,8 @@ fn build_ui(app: &Application) {
         #[weak]
         db_postfix,
         #[weak]
+        db_rank,
+        #[weak]
         db_remaining,
         #[weak]
         db_schema,
@@ -183,22 +197,26 @@ fn build_ui(app: &Application) {
         toast_overlay,
         move |_| {
             button_bm.set_sensitive(false);
+            button_bm_sa.set_visible(false);
             button_ex.set_visible(false);
+            buttoncontent_bm.set_icon_name("task");
             buttoncontent_ex.set_icon_name("task");
+            db_remaining.set_editable(false);
+            db_schema.set_editable(false);
+            db_table.set_editable(false);
+            db_value.set_editable(false);
             let bm_clone = Rc::clone(&block_model);
             {
                 let mut bm = bm_clone.borrow_mut();
                 bm.set_db_ore_lim(db_ore_lim.text().to_string());
                 bm.set_db_ore_sap(db_ore_sap.text().to_string());
                 bm.set_db_postfix(db_postfix.text().to_string());
+                bm.set_db_rank(db_rank.text().to_string());
                 bm.set_db_remaining(db_remaining.text().to_string());
                 bm.set_db_schema(db_schema.text().to_string());
                 bm.set_db_table(db_table.text().to_string());
                 bm.set_db_value(db_value.text().to_string());
-                match bm.save_config() {
-                    Ok(_) => println!("Config saved"),
-                    Err(e) => println!("Config not saved: {}", e),
-                }
+                let _ = bm.save_config().expect("Config not saved.`");
             }
             let spinner = Spinner::new();
             let spin_box = Box::builder()
@@ -220,12 +238,20 @@ fn build_ui(app: &Application) {
                         button_bm.set_sensitive(true);
                         button_ex.set_visible(true);
                         buttoncontent_bm.set_icon_name("check");
+                        db_remaining.set_editable(true);
+                        db_schema.set_editable(true);
+                        db_table.set_editable(true);
+                        db_value.set_editable(true);
                         toast_overlay.dismiss_all();
                         toast_overlay.add_toast(Toast::new("Block Model initialized."));
                     }
                     Err(e) => {
                         button_bm.set_sensitive(true);
                         buttoncontent_bm.set_icon_name("task");
+                        db_remaining.set_editable(true);
+                        db_schema.set_editable(true);
+                        db_table.set_editable(true);
+                        db_value.set_editable(true);
                         toast_overlay.dismiss_all();
                         if let Some(source) = e.source() {
                             toast_overlay.add_toast(Toast::new(
@@ -242,8 +268,6 @@ fn build_ui(app: &Application) {
         }
     ));
     button_bm_sa.connect_clicked(glib::clone!(
-        #[strong]
-        box_page_simulated_annealing,
         #[weak]
         button_bm,
         #[weak]
@@ -251,11 +275,15 @@ fn build_ui(app: &Application) {
         #[weak]
         button_ex,
         #[weak]
+        buttoncontent_bm_sa,
+        #[weak]
         db_ore_lim,
         #[weak]
         db_ore_sap,
         #[weak]
         db_postfix,
+        #[weak]
+        db_rank,
         #[weak]
         db_remaining,
         #[weak]
@@ -265,6 +293,8 @@ fn build_ui(app: &Application) {
         #[weak]
         db_value,
         #[weak]
+        toast_overlay,
+        #[weak]
         view_stack,
         move |_| {
             button_bm.set_sensitive(false);
@@ -273,17 +303,54 @@ fn build_ui(app: &Application) {
             db_ore_lim.set_editable(false);
             db_ore_sap.set_editable(false);
             db_postfix.set_editable(false);
+            db_rank.set_editable(false);
             db_remaining.set_editable(false);
             db_schema.set_editable(false);
             db_table.set_editable(false);
             db_value.set_editable(false);
-            view_stack.add_titled_with_icon(
-                &box_page_simulated_annealing,
-                Some("page2"),
-                "Simulated Annealing",
-                "sa"
-            );
-            view_stack.set_visible_child_name("page2");
+            let bm_clone = Rc::clone(&block_model_clone_d);
+            {
+                let mut bm = bm_clone.borrow_mut();
+                bm.set_db_ore_lim(db_ore_lim.text().to_string());
+                bm.set_db_ore_sap(db_ore_sap.text().to_string());
+                bm.set_db_rank(db_rank.text().to_string());
+                let _ = bm.save_config().expect("Config not saved.");
+            }
+            let spinner = Spinner::new();
+            let spin_box = Box::builder()
+                .orientation(Orientation::Horizontal)
+                .spacing(12)
+                .build();
+            let spin_label = Label::new(Some("Importing LOM Block Model..."));
+            spin_box.append(&spinner);
+            spin_box.append(&spin_label);
+            let spin_toast = Toast::builder().custom_title(&spin_box).timeout(0).build();
+            toast_overlay.add_toast(spin_toast);
+            MainContext::default().spawn_local(async move {
+                match bm_clone
+                    .borrow_mut()
+                    .initialize_blockmodel_sa(&spin_label)
+                    .await
+                {
+                    Ok(_) => {
+                        buttoncontent_bm_sa.set_icon_name("check");
+                        toast_overlay.dismiss_all();
+                        toast_overlay.add_toast(Toast::new("LOM Block Model Initialized."));
+                        view_stack.set_visible_child_name("page2");
+                    }
+                    Err(e) => {
+                        if let Some(source) = e.source() {
+                            toast_overlay.add_toast(Toast::new(
+                                format!("Block Model import failed: {}", source).as_str(),
+                            ));
+                        } else {
+                            toast_overlay.add_toast(Toast::new(
+                                format!("Block Model import failed: {}", e.to_string()).as_str(),
+                            ));
+                        }
+                    }
+                }
+            });
         }
     ));
     button_db.connect_clicked(glib::clone!(
@@ -312,6 +379,8 @@ fn build_ui(app: &Application) {
         #[weak]
         db_postfix,
         #[weak]
+        db_rank,
+        #[weak]
         db_remaining,
         #[weak]
         db_schema,
@@ -337,15 +406,13 @@ fn build_ui(app: &Application) {
                 bm.set_db_ore_sap(db_ore_sap.text().to_string());
                 bm.set_db_password(db_password.text().to_string());
                 bm.set_db_postfix(db_postfix.text().to_string());
+                bm.set_db_rank(db_rank.text().to_string());
                 bm.set_db_remaining(db_remaining.text().to_string());
                 bm.set_db_schema(db_schema.text().to_string());
                 bm.set_db_table(db_table.text().to_string());
                 bm.set_db_user(db_user.text().to_string());
                 bm.set_db_value(db_value.text().to_string());
-                match bm.save_config() {
-                    Ok(_) => println!("Config saved"),
-                    Err(e) => println!("Config not saved: {}", e),
-                }
+                let _ = bm.save_config().expect("Config not saved.");
             }
             MainContext::default().spawn_local(async move {
                 match bm_clone.borrow_mut().connect().await {
@@ -386,8 +453,11 @@ fn build_ui(app: &Application) {
         #[weak]
         buttoncontent_ex,
         #[weak]
+        db_postfix,
+        #[weak]
         toast_overlay,
         move |_| {
+            db_postfix.set_editable(false);
             let spinner = Spinner::new();
             let spin_box = Box::builder()
                 .orientation(Orientation::Horizontal)
@@ -401,6 +471,12 @@ fn build_ui(app: &Application) {
             button_bm.set_sensitive(false);
             button_ex.set_sensitive(false);
             let bm = Rc::clone(&block_model_clone_b);
+            let bm_clone = Rc::clone(&block_model_clone_b);
+            {
+                let mut bm_mut = bm_clone.borrow_mut();
+                bm_mut.set_db_postfix(db_postfix.text().to_string());
+                let _ = bm_mut.save_config().expect("Config not saved.");
+            }
             MainContext::default().spawn_local(async move {
                 match bm.borrow().get_maxflow().await {
                     Ok(cap) => {
@@ -421,16 +497,18 @@ fn build_ui(app: &Application) {
                         match bm.borrow().export_lom(&spin_label).await {
                             Ok(_) => {
                                 button_bm.set_sensitive(true);
+                                button_bm_sa.set_visible(true);
                                 button_ex.set_sensitive(true);
                                 buttoncontent_ex.set_icon_name("check");
+                                db_postfix.set_editable(true);
                                 toast_overlay.dismiss_all();
                                 toast_overlay.add_toast(Toast::new("Life of Mine Exported"));
-                                button_bm_sa.set_visible(true);
                             }
                             Err(e) => {
                                 button_bm.set_sensitive(true);
                                 button_ex.set_sensitive(true);
                                 buttoncontent_ex.set_icon_name("task");
+                                db_postfix.set_editable(true);
                                 toast_overlay.dismiss_all();
                                 if let Some(source) = e.source() {
                                     toast_overlay.add_toast(Toast::new(
@@ -445,6 +523,7 @@ fn build_ui(app: &Application) {
                         }
                     }
                     Err(e) => {
+                        db_postfix.set_editable(true);
                         toast_overlay.add_toast(Toast::new(
                             format!("Max flow not computed: {}", e.to_string()).as_str(),
                         ));
