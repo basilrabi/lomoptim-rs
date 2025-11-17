@@ -21,14 +21,17 @@ use tokio_postgres::{
 
 // A discrete volume of a mining block with an assumed homogeneous characteristic
 pub struct Block {
-    // Primary key used in the database
+    // Primary key used in the database.
     id: i64,
     row_id: usize,
+
+    // Fraction of limonite material conveyed.
+    conveyed_lim: Option<f64>,
 
     // Blocks which are required to be excavated first to have a valid mining sequence.
     dependencies: Vec<Weak<RefCell<Block>>>,
 
-    // Dry weights of each rock type in the block
+    // Dry weights of each rock type in the block.
     dmt_lim: Option<f64>,
     dmt_rck: Option<f64>,
     dmt_sap: Option<f64>,
@@ -37,7 +40,7 @@ pub struct Block {
     ni_lim: Option<f64>,
     ni_sap: Option<f64>,
 
-    // Flag whether the material will be treated as ore
+    // Flag whether the material will be treated as ore.
     ore_lim: bool,
     ore_sap: bool,
 
@@ -45,7 +48,7 @@ pub struct Block {
     // Lower number means higher priority.
     rank: Option<i64>,
 
-    // Over-all economic value of the block in Philippine Peso
+    // Over-all economic value of the block in Philippine Peso.
     value: Option<i64>,
 }
 
@@ -66,18 +69,20 @@ pub struct BlockModel {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Config {
-    pub db_host: Option<String>,
-    pub db_name: Option<String>,
-    pub db_ore_lim: Option<String>,
-    pub db_ore_sap: Option<String>,
-    pub db_password: Option<String>,
-    pub db_postfix: Option<String>,
-    pub db_rank: Option<String>,
-    pub db_remaining: Option<String>,
-    pub db_schema: Option<String>,
-    pub db_table: Option<String>,
-    pub db_user: Option<String>,
-    pub db_value: Option<String>,
+    pub conveyor_recovery: Option<f64>, // Undersize fraction of conveyor feed
+    pub db_conveying: Option<String>,   // Fraction of conveyed limonite material per block
+    pub db_host: Option<String>,        // Database host
+    pub db_name: Option<String>,        // Database name
+    pub db_ore_lim: Option<String>,     // Is pp_lim treated as ore?
+    pub db_ore_sap: Option<String>,     // Is pp_sap treated as ore?
+    pub db_password: Option<String>,    // pg_password
+    pub db_postfix: Option<String>,     // Exported table postfix
+    pub db_rank: Option<String>,        // Ordinality of excavation per block
+    pub db_remaining: Option<String>,   // Fraction of unexcavated material per block
+    pub db_schema: Option<String>,      // Block model schema
+    pub db_table: Option<String>,       // Block model table
+    pub db_user: Option<String>,        // pg_user
+    pub db_value: Option<String>,       // PhP value of block
     pub inventory_lim_dmt: Option<f64>, // Stockpiled limonite
     pub inventory_lim_ni: Option<f64>,  // Nickel content in percentage
     pub max_mining: Option<f64>,        // Annual extraction limit in wet metric tons
@@ -394,6 +399,7 @@ impl BlockModel {
                         let block = Block {
                             id: row.get("id"),
                             row_id: row.get::<&str, i64>("row_id") as usize,
+                            conveyed_lim: None,
                             dependencies: Vec::new(),
                             dmt_lim: None,
                             dmt_rck: None,
@@ -430,92 +436,100 @@ impl BlockModel {
         if let Some(ore_lim) = &self.config.db_ore_lim {
             if let Some(ore_sap) = &self.config.db_ore_sap {
                 if let Some(rank) = &self.config.db_rank {
-                    let mut sql = format!(
-                        "drop table if exists \"{}\".\"lomoptim_{}\"",
-                        &self.get_schema(),
-                        whoami::username()
-                    );
-                    toast.set_label("Clearing temporary table...");
-                    let mut _query = client.execute(sql.as_str(), &[]).await?;
-                    sql = format!(
-                        "
-                        create table \"{}\".\"lomoptim_{}\" as
-                        select
-                            row_number() over(order by bm.id) - 1 row_id,
-                            bm.id::bigint,
-                            (({}) * dmt_lim)::double precision dmt_lim,
-                            (({}) * dmt_sap)::double precision dmt_rck,
-                            (({}) * dmt_sap)::double precision dmt_sap,
-                            lim_ni::double precision,
-                            sap_ni::double precision,
-                            geom,
-                            geom_adjacent,
-                            bench,
-                            ({})::boolean ore_lim,
-                            ({})::boolean ore_sap,
-                            ({})::bigint mining_rank
-                        from \"{}\".\"{}\" bm,
-                            \"{}\".\"lomoptim_{}_{}\" lom
-                        where bm.id = lom.id
-                        ",
-                        &self.get_schema(),
-                        whoami::username(),
-                        remaining,
-                        remaining,
-                        remaining,
-                        ore_lim,
-                        ore_sap,
-                        rank,
-                        &self.get_schema(),
-                        table,
-                        &self.get_schema(),
-                        whoami::username(),
-                        self.config.db_postfix.as_ref().unwrap()
-                    );
-                    toast.set_label("Creating temporary table...");
-                    _query = client.execute(sql.as_str(), &[]).await?;
-                    let _ = &self.index_table(toast).await?;
-                    sql = format!(
-                        "
-                        select
-                            id,
-                            row_id,
-                            dmt_lim,
-                            dmt_rck,
-                            dmt_sap,
-                            lim_ni,
-                            sap_ni,
+                    if let Some(conveying) = &self.config.db_conveying {
+                        let mut sql = format!(
+                            "drop table if exists \"{}\".\"lomoptim_{}\"",
+                            &self.get_schema(),
+                            whoami::username()
+                        );
+                        toast.set_label("Clearing temporary table...");
+                        let mut _query = client.execute(sql.as_str(), &[]).await?;
+                        sql = format!(
+                            "
+                            create table \"{}\".\"lomoptim_{}\" as
+                            select
+                                row_number() over(order by bm.id) - 1 row_id,
+                                bm.id::bigint,
+                                (({}) * dmt_lim)::double precision dmt_lim,
+                                (({}) * dmt_sap)::double precision dmt_rck,
+                                (({}) * dmt_sap)::double precision dmt_sap,
+                                lim_ni::double precision,
+                                sap_ni::double precision,
+                                geom,
+                                geom_adjacent,
+                                bench,
+                                ({})::boolean ore_lim,
+                                ({})::boolean ore_sap,
+                                ({})::bigint mining_rank,
+                                ({})::double precision conveyed_lim
+                            from \"{}\".\"{}\" bm,
+                                \"{}\".\"lomoptim_{}_{}\" lom
+                            where bm.id = lom.id
+                            ",
+                            &self.get_schema(),
+                            whoami::username(),
+                            remaining,
+                            remaining,
+                            remaining,
                             ore_lim,
                             ore_sap,
-                            coalesce(mining_rank, (max(mining_rank) over() + 1)) as mining_rank
-                        from \"{}\".lomoptim_{}
-                        order by id
-                        ",
-                        &self.get_schema(),
-                        whoami::username()
-                    );
-                    toast.set_label("Importing block data...");
-                    let rows = client.query(sql.as_str(), &[]).await?;
-                    for row in rows {
-                        let block = Block {
-                            id: row.get("id"),
-                            row_id: row.get::<&str, i64>("row_id") as usize,
-                            dependencies: Vec::new(),
-                            dmt_lim: Some(row.get("dmt_lim")),
-                            dmt_rck: Some(row.get("dmt_rck")),
-                            dmt_sap: Some(row.get("dmt_sap")),
-                            ni_lim: Some(row.get("lim_ni")),
-                            ni_sap: Some(row.get("sap_ni")),
-                            ore_lim: row.get("ore_lim"),
-                            ore_sap: row.get("ore_sap"),
-                            rank: Some(row.get("mining_rank")),
-                            value: None,
-                        };
-                        self.blocks.push(Rc::new(RefCell::new(block)));
+                            rank,
+                            conveying,
+                            &self.get_schema(),
+                            table,
+                            &self.get_schema(),
+                            whoami::username(),
+                            self.config.db_postfix.as_ref().unwrap()
+                        );
+                        toast.set_label("Creating temporary table...");
+                        _query = client.execute(sql.as_str(), &[]).await?;
+                        let _ = &self.index_table(toast).await?;
+                        sql = format!(
+                            "
+                            select
+                                id,
+                                row_id,
+                                dmt_lim,
+                                dmt_rck,
+                                dmt_sap,
+                                lim_ni,
+                                sap_ni,
+                                ore_lim,
+                                ore_sap,
+                                coalesce(mining_rank, (max(mining_rank) over() + 1)) as mining_rank,
+                                conveyed_lim
+                            from \"{}\".lomoptim_{}
+                            order by id
+                            ",
+                            &self.get_schema(),
+                            whoami::username()
+                        );
+                        toast.set_label("Importing block data...");
+                        let rows = client.query(sql.as_str(), &[]).await?;
+                        for row in rows {
+                            let block = Block {
+                                id: row.get("id"),
+                                row_id: row.get::<&str, i64>("row_id") as usize,
+                                conveyed_lim: Some(row.get("conveyed_lim")),
+                                dependencies: Vec::new(),
+                                dmt_lim: Some(row.get("dmt_lim")),
+                                dmt_rck: Some(row.get("dmt_rck")),
+                                dmt_sap: Some(row.get("dmt_sap")),
+                                ni_lim: Some(row.get("lim_ni")),
+                                ni_sap: Some(row.get("sap_ni")),
+                                ore_lim: row.get("ore_lim"),
+                                ore_sap: row.get("ore_sap"),
+                                rank: Some(row.get("mining_rank")),
+                                value: None,
+                            };
+                            self.blocks.push(Rc::new(RefCell::new(block)));
+                        }
+                        Ok(())
+                    } else {
+                        Err("Coneying Field empty.".into())
                     }
-                    Ok(())
                 } else {
-                    Err("Minining Rank Field not set.".into())
+                    Err("Minining Rank Field empty.".into())
                 }
             } else {
                 Err("Saprolite Ore Field empty.".into())
@@ -583,6 +597,18 @@ impl BlockModel {
         let json = to_string_pretty(&config)?;
         let _ = write(self.config_path(), json)?;
         Ok(())
+    }
+
+    pub fn set_conveyor_recovery(&mut self, value: f64) {
+        self.config.conveyor_recovery = Some(value);
+    }
+
+    pub fn set_db_conveying(&mut self, text: String) {
+        if text != "".to_string() {
+            self.config.db_conveying = Some(text);
+        } else {
+            self.config.db_conveying = None;
+        }
     }
 
     pub fn set_db_host(&mut self, text: String) {
@@ -725,6 +751,8 @@ impl BlockModel {
 impl Config {
     pub fn new() -> Config {
         Config {
+            conveyor_recovery: None,
+            db_conveying: None,
             db_host: None,
             db_name: None,
             db_ore_lim: None,
