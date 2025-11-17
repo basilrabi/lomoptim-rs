@@ -60,15 +60,6 @@ pub struct BlockModel {
     // Used for max flow - min cut algorithm
     graph: Option<Arc<Mutex<Dinic<i64>>>>,
 
-    // Required annual production per rock type in wet metric ton
-    minimum_production: Vec<f64>,
-
-    // Annual extraction limit in wet metric tons
-    mining_limit: f64,
-
-    // Annual production limit
-    production_limit: f64,
-
     // Time stamp of initialization
     timestamp: String,
 }
@@ -87,6 +78,16 @@ pub struct Config {
     pub db_table: Option<String>,
     pub db_user: Option<String>,
     pub db_value: Option<String>,
+    pub inventory_lim_dmt: Option<f64>, // Stockpiled limonite
+    pub inventory_lim_ni: Option<f64>,  // Nickel content in percentage
+    pub max_mining: Option<f64>,        // Annual extraction limit in wet metric tons
+    pub max_production: Option<f64>,    // Annual production limit in wet metric tons
+    pub moisture_lim: Option<f64>,      // Moisture percentage of limonite
+    pub moisture_sap: Option<f64>,      // Moisture percentage of saprolite
+    pub recovery_lim: Option<f64>,      // Saleable portion of extracted limonite in percentage
+    pub recovery_sap: Option<f64>,      // Saleable portion of extracted saprolite in percentage
+    pub sales_lim: Option<f64>,         // Annual sales target for limonite in WMT
+    pub sales_sap: Option<f64>,         // Annual sales target for saprolite in WMT
 }
 
 impl BlockModel {
@@ -573,9 +574,6 @@ impl BlockModel {
             config: Config::new(),
             db_client: None,
             graph: None,
-            minimum_production: Vec::new(),
-            mining_limit: 0.0,
-            production_limit: 0.0,
             timestamp: "".to_string(),
         }
     }
@@ -635,7 +633,7 @@ impl BlockModel {
         }
     }
 
-    pub fn set_db_rank(&mut  self, text: String) {
+    pub fn set_db_rank(&mut self, text: String) {
         if text != "".to_string() {
             self.config.db_rank = Some(text);
         } else {
@@ -682,6 +680,46 @@ impl BlockModel {
             self.config.db_value = None;
         }
     }
+
+    pub fn set_inventory_lim_dmt(&mut self, value: f64) {
+        self.config.inventory_lim_dmt = Some(value);
+    }
+
+    pub fn set_inventory_lim_ni(&mut self, value: f64) {
+        self.config.inventory_lim_ni = Some(value);
+    }
+
+    pub fn set_max_mining(&mut self, value: f64) {
+        self.config.max_mining = Some(value);
+    }
+
+    pub fn set_max_production(&mut self, value: f64) {
+        self.config.max_production = Some(value);
+    }
+
+    pub fn set_moisture_lim(&mut self, value: f64) {
+        self.config.moisture_lim = Some(value);
+    }
+
+    pub fn set_moisture_sap(&mut self, value: f64) {
+        self.config.moisture_sap = Some(value);
+    }
+
+    pub fn set_recovery_lim(&mut self, value: f64) {
+        self.config.recovery_lim = Some(value);
+    }
+
+    pub fn set_recovery_sap(&mut self, value: f64) {
+        self.config.recovery_sap = Some(value);
+    }
+
+    pub fn set_sales_lim(&mut self, value: f64) {
+        self.config.sales_lim = Some(value);
+    }
+
+    pub fn set_sales_sap(&mut self, value: f64) {
+        self.config.sales_sap = Some(value);
+    }
 }
 
 impl Config {
@@ -699,6 +737,16 @@ impl Config {
             db_table: None,
             db_user: None,
             db_value: None,
+            inventory_lim_dmt: None,
+            inventory_lim_ni: None,
+            max_mining: None,
+            max_production: None,
+            moisture_lim: None,
+            moisture_sap: None,
+            recovery_lim: None,
+            recovery_sap: None,
+            sales_lim: None,
+            sales_sap: None,
         }
     }
 }
