@@ -25,9 +25,6 @@ pub struct Block {
     id: i64,
     row_id: usize,
 
-    // Fraction of limonite material conveyed.
-    conveyed_lim: Option<f64>,
-
     // Blocks which are required to be excavated first to have a valid mining sequence.
     dependencies: Vec<Weak<RefCell<Block>>>,
 
@@ -47,6 +44,9 @@ pub struct Block {
     // Priority rank of excavation.
     // Lower number means higher priority.
     rank: Option<i64>,
+
+    // Saleable portion of limonite material.
+    recovery_lim: Option<f64>,
 
     // Over-all economic value of the block in Philippine Peso.
     value: Option<i64>,
@@ -69,30 +69,28 @@ pub struct BlockModel {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Config {
-    pub conveyor_recovery: Option<f64>, // Undersize fraction of conveyor feed
-    pub db_conveying: Option<String>,   // Fraction of conveyed limonite material per block
-    pub db_host: Option<String>,        // Database host
-    pub db_name: Option<String>,        // Database name
-    pub db_ore_lim: Option<String>,     // Is pp_lim treated as ore?
-    pub db_ore_sap: Option<String>,     // Is pp_sap treated as ore?
-    pub db_password: Option<String>,    // pg_password
-    pub db_postfix: Option<String>,     // Exported table postfix
-    pub db_rank: Option<String>,        // Ordinality of excavation per block
-    pub db_remaining: Option<String>,   // Fraction of unexcavated material per block
-    pub db_schema: Option<String>,      // Block model schema
-    pub db_table: Option<String>,       // Block model table
-    pub db_user: Option<String>,        // pg_user
-    pub db_value: Option<String>,       // PhP value of block
-    pub inventory_lim_dmt: Option<f64>, // Stockpiled limonite
-    pub inventory_lim_ni: Option<f64>,  // Nickel content in percentage
-    pub max_mining: Option<f64>,        // Annual extraction limit in wet metric tons
-    pub max_production: Option<f64>,    // Annual production limit in wet metric tons
-    pub moisture_lim: Option<f64>,      // Moisture percentage of limonite
-    pub moisture_sap: Option<f64>,      // Moisture percentage of saprolite
-    pub recovery_lim: Option<f64>,      // Saleable portion of extracted limonite in percentage
-    pub recovery_sap: Option<f64>,      // Saleable portion of extracted saprolite in percentage
-    pub sales_lim: Option<f64>,         // Annual sales target for limonite in WMT
-    pub sales_sap: Option<f64>,         // Annual sales target for saprolite in WMT
+    pub db_host: Option<String>,         // Database host
+    pub db_name: Option<String>,         // Database name
+    pub db_ore_lim: Option<String>,      // Is pp_lim treated as ore?
+    pub db_ore_sap: Option<String>,      // Is pp_sap treated as ore?
+    pub db_password: Option<String>,     // pg_password
+    pub db_postfix: Option<String>,      // Exported table postfix
+    pub db_rank: Option<String>,         // Ordinality of excavation per block
+    pub db_recovery_lim: Option<String>, // Saleable portion of extracted limonite
+    pub db_remaining: Option<String>,    // Fraction of unexcavated material per block
+    pub db_schema: Option<String>,       // Block model schema
+    pub db_table: Option<String>,        // Block model table
+    pub db_user: Option<String>,         // pg_user
+    pub db_value: Option<String>,        // PhP value of block
+    pub inventory_lim_dmt: Option<f64>,  // Stockpiled limonite
+    pub inventory_lim_ni: Option<f64>,   // Nickel content in percentage
+    pub max_mining: Option<f64>,         // Annual extraction limit in wet metric tons
+    pub max_production: Option<f64>,     // Annual production limit in wet metric tons
+    pub moisture_lim: Option<f64>,       // Moisture percentage of limonite
+    pub moisture_sap: Option<f64>,       // Moisture percentage of saprolite
+    pub recovery_sap: Option<f64>,       // Saleable portion of extracted saprolite in percentage
+    pub sales_lim: Option<f64>,          // Annual sales target for limonite in WMT
+    pub sales_sap: Option<f64>,          // Annual sales target for saprolite in WMT
 }
 
 impl BlockModel {
@@ -399,7 +397,6 @@ impl BlockModel {
                         let block = Block {
                             id: row.get("id"),
                             row_id: row.get::<&str, i64>("row_id") as usize,
-                            conveyed_lim: None,
                             dependencies: Vec::new(),
                             dmt_lim: None,
                             dmt_rck: None,
@@ -409,6 +406,7 @@ impl BlockModel {
                             ore_lim: false,
                             ore_sap: false,
                             rank: None,
+                            recovery_lim: None,
                             value: Some(row.get("block_value")),
                         };
                         self.blocks.push(Rc::new(RefCell::new(block)));
@@ -436,7 +434,7 @@ impl BlockModel {
         if let Some(ore_lim) = &self.config.db_ore_lim {
             if let Some(ore_sap) = &self.config.db_ore_sap {
                 if let Some(rank) = &self.config.db_rank {
-                    if let Some(conveying) = &self.config.db_conveying {
+                    if let Some(recovery_lim) = &self.config.db_recovery_lim {
                         let mut sql = format!(
                             "drop table if exists \"{}\".\"lomoptim_{}\"",
                             &self.get_schema(),
@@ -461,7 +459,7 @@ impl BlockModel {
                                 ({})::boolean ore_lim,
                                 ({})::boolean ore_sap,
                                 ({})::bigint mining_rank,
-                                ({})::double precision conveyed_lim
+                                ({})::double precision recovery_lim
                             from \"{}\".\"{}\" bm,
                                 \"{}\".\"lomoptim_{}_{}\" lom
                             where bm.id = lom.id
@@ -474,7 +472,7 @@ impl BlockModel {
                             ore_lim,
                             ore_sap,
                             rank,
-                            conveying,
+                            recovery_lim,
                             &self.get_schema(),
                             table,
                             &self.get_schema(),
@@ -497,7 +495,7 @@ impl BlockModel {
                                 ore_lim,
                                 ore_sap,
                                 coalesce(mining_rank, (max(mining_rank) over() + 1)) as mining_rank,
-                                conveyed_lim
+                                recovery_lim
                             from \"{}\".lomoptim_{}
                             order by id
                             ",
@@ -510,7 +508,6 @@ impl BlockModel {
                             let block = Block {
                                 id: row.get("id"),
                                 row_id: row.get::<&str, i64>("row_id") as usize,
-                                conveyed_lim: Some(row.get("conveyed_lim")),
                                 dependencies: Vec::new(),
                                 dmt_lim: Some(row.get("dmt_lim")),
                                 dmt_rck: Some(row.get("dmt_rck")),
@@ -520,13 +517,14 @@ impl BlockModel {
                                 ore_lim: row.get("ore_lim"),
                                 ore_sap: row.get("ore_sap"),
                                 rank: Some(row.get("mining_rank")),
+                                recovery_lim: Some(row.get("recovery_lim")),
                                 value: None,
                             };
                             self.blocks.push(Rc::new(RefCell::new(block)));
                         }
                         Ok(())
                     } else {
-                        Err("Coneying Field empty.".into())
+                        Err("Limonite recovery field empty.".into())
                     }
                 } else {
                     Err("Minining Rank Field empty.".into())
@@ -599,109 +597,105 @@ impl BlockModel {
         Ok(())
     }
 
-    pub fn set_conveyor_recovery(&mut self, value: f64) {
-        self.config.conveyor_recovery = Some(value);
-    }
-
-    pub fn set_db_conveying(&mut self, text: String) {
-        if text != "".to_string() {
-            self.config.db_conveying = Some(text);
-        } else {
-            self.config.db_conveying = None;
-        }
-    }
-
     pub fn set_db_host(&mut self, text: String) {
-        if text != "".to_string() {
-            self.config.db_host = Some(text);
+        if text.trim() != "" {
+            self.config.db_host = Some(text.trim().to_string());
         } else {
             self.config.db_host = None;
         }
     }
 
     pub fn set_db_name(&mut self, text: String) {
-        if text != "".to_string() {
-            self.config.db_name = Some(text);
+        if text.trim() != "" {
+            self.config.db_name = Some(text.trim().to_string());
         } else {
             self.config.db_name = None;
         }
     }
 
     pub fn set_db_ore_lim(&mut self, text: String) {
-        if text != "".to_string() {
-            self.config.db_ore_lim = Some(text);
+        if text.trim() != "" {
+            self.config.db_ore_lim = Some(text.trim().to_string());
         } else {
             self.config.db_ore_lim = None;
         }
     }
 
     pub fn set_db_ore_sap(&mut self, text: String) {
-        if text != "".to_string() {
-            self.config.db_ore_sap = Some(text);
+        if text.trim() != "" {
+            self.config.db_ore_sap = Some(text.trim().to_string());
         } else {
             self.config.db_ore_sap = None;
         }
     }
 
     pub fn set_db_password(&mut self, text: String) {
-        if text != "".to_string() {
-            self.config.db_password = Some(text);
+        if text.trim() != "" {
+            self.config.db_password = Some(text.trim().to_string());
         } else {
             self.config.db_password = None;
         }
     }
 
     pub fn set_db_postfix(&mut self, text: String) {
-        if text != "".to_string() {
-            self.config.db_postfix = Some(text);
+        if text.trim() != "" {
+            self.config.db_postfix = Some(text.trim().to_string());
         } else {
             self.config.db_postfix = None;
         }
     }
 
     pub fn set_db_rank(&mut self, text: String) {
-        if text != "".to_string() {
-            self.config.db_rank = Some(text);
+        if text.trim() != "" {
+            self.config.db_rank = Some(text.trim().to_string());
         } else {
             self.config.db_rank = None;
         }
     }
 
+    pub fn set_db_recovery_lim(&mut self, text: String) {
+        if text.trim() != "" {
+            self.config.db_recovery_lim = Some(text.trim().to_string());
+        } else {
+            self.config.db_recovery_lim = None;
+        }
+    }
+
     pub fn set_db_remaining(&mut self, text: String) {
-        if text != "".to_string() {
-            self.config.db_remaining = Some(text);
+        if text.trim() != "" {
+            self.config.db_remaining = Some(text.trim().to_string());
         } else {
             self.config.db_remaining = None;
         }
     }
 
     pub fn set_db_schema(&mut self, text: String) {
-        if text != "".to_string() {
-            self.config.db_schema = Some(text);
+        if text.trim() != "" {
+            self.config.db_schema = Some(text.trim().to_string());
         } else {
             self.config.db_schema = None;
         }
     }
 
     pub fn set_db_table(&mut self, text: String) {
-        if text != "".to_string() {
-            self.config.db_table = Some(text);
+        if text.trim() != "" {
+            self.config.db_table = Some(text.trim().to_string());
         } else {
             self.config.db_table = None;
         }
     }
 
     pub fn set_db_user(&mut self, text: String) {
-        if text != "".to_string() {
-            self.config.db_user = Some(text);
+        if text.trim() != "" {
+            self.config.db_user = Some(text.trim().to_string());
         } else {
             self.config.db_user = None;
         }
     }
 
     pub fn set_db_value(&mut self, text: String) {
-        if text != "".to_string() {
-            self.config.db_value = Some(text);
+        if text.trim() != "" {
+            self.config.db_value = Some(text.trim().to_string());
         } else {
             self.config.db_value = None;
         }
@@ -731,10 +725,6 @@ impl BlockModel {
         self.config.moisture_sap = Some(value);
     }
 
-    pub fn set_recovery_lim(&mut self, value: f64) {
-        self.config.recovery_lim = Some(value);
-    }
-
     pub fn set_recovery_sap(&mut self, value: f64) {
         self.config.recovery_sap = Some(value);
     }
@@ -751,8 +741,6 @@ impl BlockModel {
 impl Config {
     pub fn new() -> Config {
         Config {
-            conveyor_recovery: None,
-            db_conveying: None,
             db_host: None,
             db_name: None,
             db_ore_lim: None,
@@ -760,6 +748,7 @@ impl Config {
             db_password: None,
             db_postfix: None,
             db_rank: None,
+            db_recovery_lim: None,
             db_remaining: None,
             db_schema: None,
             db_table: None,
@@ -771,7 +760,6 @@ impl Config {
             max_production: None,
             moisture_lim: None,
             moisture_sap: None,
-            recovery_lim: None,
             recovery_sap: None,
             sales_lim: None,
             sales_sap: None,

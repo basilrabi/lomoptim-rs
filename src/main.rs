@@ -20,7 +20,6 @@ const SUB_TITLE: &str = "Life of Mine Optimizer";
 const TITLE: &str = "LOMOPTIM";
 
 fn build_ui(app: &Application) {
-    let adj_conveyor_recovery = Adjustment::new(95.0, 90.0, 100.0, 0.01, 0.01, 0.0);
     let adj_inventory_lim_dmt =
         Adjustment::new(5000000.0, 0.0, 10000000.0, 100000.0, 1000000.0, 0.0);
     let adj_inventory_lim_ni = Adjustment::new(1.0, 0.5, 1.5, 0.01, 0.1, 0.0);
@@ -28,8 +27,7 @@ fn build_ui(app: &Application) {
     let adj_max_production = Adjustment::new(11000000.0, 0.0, 15000000.0, 500000.0, 500000.0, 0.0);
     let adj_moisture_lim = Adjustment::new(36.0, 30.0, 40.0, 0.01, 0.01, 0.0);
     let adj_moisture_sap = Adjustment::new(33.0, 25.0, 36.0, 0.01, 0.01, 0.0);
-    let adj_recovery_lim = Adjustment::new(95.0, 50.0, 100.0, 0.01, 0.01, 0.0);
-    let adj_recovery_sap = Adjustment::new(95.0, 50.0, 100.0, 0.01, 0.01, 0.0);
+    let adj_recovery_sap = Adjustment::new(0.95, 0.5, 1.0, 0.0001, 0.0001, 0.0);
     let adj_sales_lim = Adjustment::new(6000000.0, 0.0, 11000000.0, 100000.0, 100000.0, 0.0);
     let adj_sales_sap = Adjustment::new(4000000.0, 0.0, 11000000.0, 50000.0, 50000.0, 0.0);
     let block_model = Rc::new(RefCell::new(BlockModel::new()));
@@ -96,10 +94,6 @@ fn build_ui(app: &Application) {
         .label("Perform Simulated Annealing")
         .build();
     let db_box = ListBox::new();
-    let db_conveying = EntryRow::builder()
-        .title("Conveying Field")
-        .tooltip_text("Float8 expression: fraction of limonite conveyed")
-        .build();
     let db_host = EntryRow::builder().title("Database Hostname").build();
     let db_name = EntryRow::builder().title("Database Name").build();
     let db_ore_lim = EntryRow::builder()
@@ -118,6 +112,10 @@ fn build_ui(app: &Application) {
         .title("Mining Rank Field")
         .tooltip_text("Integer expression: ordinality of excavation")
         .build();
+    let db_recovery_lim = EntryRow::builder()
+        .title("Limonite Recovery Field")
+        .tooltip_text("Float8 expression: saleable portion of limonite")
+        .build();
     let db_remaining = EntryRow::builder()
         .title("Block Remaining Field")
         .tooltip_text("Float8 expression: fraction of block not yet excavated")
@@ -135,14 +133,6 @@ fn build_ui(app: &Application) {
     let header_bar = HeaderBar::new();
     let sa_box_l = ListBox::new();
     let sa_box_r = ListBox::new();
-    let sa_conveyor_recovery = SpinRow::builder()
-        .adjustment(&adj_conveyor_recovery)
-        .climb_rate(0.05)
-        .digits(2)
-        .numeric(true)
-        .subtitle("% undersize conveyed")
-        .title("Conveyor Recovery")
-        .build();
     let sa_inventory_lim_dmt = SpinRow::builder()
         .adjustment(&adj_inventory_lim_dmt)
         .climb_rate(100000.0)
@@ -191,20 +181,12 @@ fn build_ui(app: &Application) {
         .subtitle("Content in %")
         .title("Saprolite Moisture")
         .build();
-    let sa_recovery_lim = SpinRow::builder()
-        .adjustment(&adj_recovery_lim)
-        .climb_rate(0.01)
-        .digits(2)
-        .numeric(true)
-        .subtitle("Tonnage recovered in %")
-        .title("Limonite Recovery")
-        .build();
     let sa_recovery_sap = SpinRow::builder()
         .adjustment(&adj_recovery_sap)
         .climb_rate(0.01)
-        .digits(2)
+        .digits(4)
         .numeric(true)
-        .subtitle("Tonnage recovered in %")
+        .subtitle("Saleable portion")
         .title("Saprolite Recovery")
         .build();
     let sa_sales_lim = SpinRow::builder()
@@ -214,6 +196,7 @@ fn build_ui(app: &Application) {
         .numeric(true)
         .subtitle("Target in WMT")
         .title("Limonite Sales")
+        .tooltip_text("Does not include waste and oversize materials.")
         .build();
     let sa_sales_sap = SpinRow::builder()
         .adjustment(&adj_sales_sap)
@@ -222,6 +205,7 @@ fn build_ui(app: &Application) {
         .numeric(true)
         .subtitle("Target in WMT")
         .title("Saprolite Sales")
+        .tooltip_text("Does not include waste ore oversize materials.")
         .build();
     let switcher = ViewSwitcher::new();
     let theme = IconTheme::for_display(&display);
@@ -282,15 +266,13 @@ fn build_ui(app: &Application) {
     g_box.set_vexpand(true);
     sa_box_l.append(&sa_max_mining);
     sa_box_l.append(&sa_inventory_lim_dmt);
-    sa_box_l.append(&db_conveying);
     sa_box_l.append(&sa_moisture_lim);
-    sa_box_l.append(&sa_recovery_lim);
+    sa_box_l.append(&db_recovery_lim);
     sa_box_l.append(&sa_sales_lim);
     sa_box_l.set_hexpand(true);
     sa_box_l.set_vexpand(true);
     sa_box_r.append(&sa_max_production);
     sa_box_r.append(&sa_inventory_lim_ni);
-    sa_box_r.append(&sa_conveyor_recovery);
     sa_box_r.append(&sa_moisture_sap);
     sa_box_r.append(&sa_recovery_sap);
     sa_box_r.append(&sa_sales_sap);
@@ -320,7 +302,6 @@ fn build_ui(app: &Application) {
     match read_to_string(block_model_clone_c.borrow_mut().config_path()) {
         Ok(path) => {
             let json: Config = from_str(&path).expect("Config not parsed");
-            db_conveying.set_text(&json.db_conveying.unwrap_or_else(|| "".to_string()));
             db_host.set_text(&json.db_host.unwrap_or_else(|| "".to_string()));
             db_name.set_text(&json.db_name.unwrap_or_else(|| "".to_string()));
             db_ore_lim.set_text(&json.db_ore_lim.unwrap_or_else(|| "".to_string()));
@@ -328,14 +309,12 @@ fn build_ui(app: &Application) {
             db_password.set_text(&json.db_password.unwrap_or_else(|| "".to_string()));
             db_postfix.set_text(&json.db_postfix.unwrap_or_else(|| "".to_string()));
             db_rank.set_text(&json.db_rank.unwrap_or_else(|| "".to_string()));
+            db_recovery_lim.set_text(&json.db_recovery_lim.unwrap_or_else(|| "".to_string()));
             db_remaining.set_text(&json.db_remaining.unwrap_or_else(|| "".to_string()));
             db_schema.set_text(&json.db_schema.unwrap_or_else(|| "".to_string()));
             db_table.set_text(&json.db_table.unwrap_or_else(|| "".to_string()));
             db_user.set_text(&json.db_user.unwrap_or_else(|| "".to_string()));
             db_value.set_text(&json.db_value.unwrap_or_else(|| "".to_string()));
-            if let Some(value) = json.conveyor_recovery {
-                sa_conveyor_recovery.set_value(value);
-            }
             if let Some(value) = json.inventory_lim_dmt {
                 sa_inventory_lim_dmt.set_value(value);
             }
@@ -353,9 +332,6 @@ fn build_ui(app: &Application) {
             }
             if let Some(value) = json.moisture_sap {
                 sa_moisture_sap.set_value(value);
-            }
-            if let Some(value) = json.recovery_lim {
-                sa_recovery_lim.set_value(value);
             }
             if let Some(value) = json.recovery_sap {
                 sa_recovery_sap.set_value(value);
@@ -382,8 +358,6 @@ fn build_ui(app: &Application) {
         #[weak]
         buttoncontent_ex,
         #[weak]
-        db_conveying,
-        #[weak]
         db_ore_lim,
         #[weak]
         db_ore_sap,
@@ -392,6 +366,8 @@ fn build_ui(app: &Application) {
         #[weak]
         db_rank,
         #[weak]
+        db_recovery_lim,
+        #[weak]
         db_remaining,
         #[weak]
         db_schema,
@@ -399,8 +375,6 @@ fn build_ui(app: &Application) {
         db_table,
         #[weak]
         db_value,
-        #[weak]
-        sa_conveyor_recovery,
         #[weak]
         sa_inventory_lim_dmt,
         #[weak]
@@ -413,8 +387,6 @@ fn build_ui(app: &Application) {
         sa_moisture_lim,
         #[weak]
         sa_moisture_sap,
-        #[weak]
-        sa_recovery_lim,
         #[weak]
         sa_recovery_sap,
         #[weak]
@@ -436,23 +408,21 @@ fn build_ui(app: &Application) {
             let bm_clone = Rc::clone(&block_model);
             {
                 let mut bm = bm_clone.borrow_mut();
-                bm.set_db_conveying(db_conveying.text().to_string());
                 bm.set_db_ore_lim(db_ore_lim.text().to_string());
                 bm.set_db_ore_sap(db_ore_sap.text().to_string());
                 bm.set_db_postfix(db_postfix.text().to_string());
                 bm.set_db_rank(db_rank.text().to_string());
+                bm.set_db_recovery_lim(db_recovery_lim.text().to_string());
                 bm.set_db_remaining(db_remaining.text().to_string());
                 bm.set_db_schema(db_schema.text().to_string());
                 bm.set_db_table(db_table.text().to_string());
                 bm.set_db_value(db_value.text().to_string());
-                bm.set_conveyor_recovery(sa_conveyor_recovery.value());
                 bm.set_inventory_lim_dmt(sa_inventory_lim_dmt.value());
                 bm.set_inventory_lim_ni(sa_inventory_lim_ni.value());
                 bm.set_max_mining(sa_max_mining.value());
                 bm.set_max_production(sa_max_production.value());
                 bm.set_moisture_lim(sa_moisture_lim.value());
                 bm.set_moisture_sap(sa_moisture_sap.value());
-                bm.set_recovery_lim(sa_recovery_lim.value());
                 bm.set_recovery_sap(sa_recovery_sap.value());
                 bm.set_sales_lim(sa_sales_lim.value());
                 bm.set_sales_sap(sa_sales_sap.value());
@@ -527,6 +497,8 @@ fn build_ui(app: &Application) {
         #[weak]
         db_rank,
         #[weak]
+        db_recovery_lim,
+        #[weak]
         db_remaining,
         #[weak]
         db_schema,
@@ -546,6 +518,7 @@ fn build_ui(app: &Application) {
             db_ore_sap.set_editable(false);
             db_postfix.set_editable(false);
             db_rank.set_editable(false);
+            db_recovery_lim.set_editable(false);
             db_remaining.set_editable(false);
             db_schema.set_editable(false);
             db_table.set_editable(false);
@@ -555,7 +528,13 @@ fn build_ui(app: &Application) {
                 let mut bm = bm_clone.borrow_mut();
                 bm.set_db_ore_lim(db_ore_lim.text().to_string());
                 bm.set_db_ore_sap(db_ore_sap.text().to_string());
+                bm.set_db_postfix(db_postfix.text().to_string());
                 bm.set_db_rank(db_rank.text().to_string());
+                bm.set_db_recovery_lim(db_recovery_lim.text().to_string());
+                bm.set_db_remaining(db_remaining.text().to_string());
+                bm.set_db_schema(db_schema.text().to_string());
+                bm.set_db_table(db_table.text().to_string());
+                bm.set_db_value(db_value.text().to_string());
                 let _ = bm.save_config().expect("Config not saved.");
             }
             let spinner = Spinner::new();
@@ -582,6 +561,18 @@ fn build_ui(app: &Application) {
                         view_stack.set_visible_child_name("page2");
                     }
                     Err(e) => {
+                        button_bm.set_sensitive(true);
+                        button_bm_sa.set_sensitive(true);
+                        button_ex.set_sensitive(true);
+                        db_ore_lim.set_editable(true);
+                        db_ore_sap.set_editable(true);
+                        db_postfix.set_editable(true);
+                        db_rank.set_editable(true);
+                        db_recovery_lim.set_editable(true);
+                        db_remaining.set_editable(true);
+                        db_schema.set_editable(true);
+                        db_table.set_editable(true);
+                        db_value.set_editable(true);
                         toast_overlay.dismiss_all();
                         if let Some(source) = e.source() {
                             toast_overlay.add_toast(Toast::new(
@@ -611,8 +602,6 @@ fn build_ui(app: &Application) {
         #[weak]
         buttoncontent_ex,
         #[weak]
-        db_conveying,
-        #[weak]
         db_host,
         #[weak]
         db_name,
@@ -627,6 +616,8 @@ fn build_ui(app: &Application) {
         #[weak]
         db_rank,
         #[weak]
+        db_recovery_lim,
+        #[weak]
         db_remaining,
         #[weak]
         db_schema,
@@ -636,8 +627,6 @@ fn build_ui(app: &Application) {
         db_user,
         #[weak]
         db_value,
-        #[weak]
-        sa_conveyor_recovery,
         #[weak]
         sa_inventory_lim_dmt,
         #[weak]
@@ -650,8 +639,6 @@ fn build_ui(app: &Application) {
         sa_moisture_lim,
         #[weak]
         sa_moisture_sap,
-        #[weak]
-        sa_recovery_lim,
         #[weak]
         sa_recovery_sap,
         #[weak]
@@ -668,7 +655,6 @@ fn build_ui(app: &Application) {
             let bm_clone = Rc::clone(&block_model_clone_a);
             {
                 let mut bm = bm_clone.borrow_mut();
-                bm.set_db_conveying(db_conveying.text().to_string());
                 bm.set_db_host(db_host.text().to_string());
                 bm.set_db_name(db_name.text().to_string());
                 bm.set_db_ore_lim(db_ore_lim.text().to_string());
@@ -676,19 +662,18 @@ fn build_ui(app: &Application) {
                 bm.set_db_password(db_password.text().to_string());
                 bm.set_db_postfix(db_postfix.text().to_string());
                 bm.set_db_rank(db_rank.text().to_string());
+                bm.set_db_recovery_lim(db_recovery_lim.text().to_string());
                 bm.set_db_remaining(db_remaining.text().to_string());
                 bm.set_db_schema(db_schema.text().to_string());
                 bm.set_db_table(db_table.text().to_string());
                 bm.set_db_user(db_user.text().to_string());
                 bm.set_db_value(db_value.text().to_string());
-                bm.set_conveyor_recovery(sa_conveyor_recovery.value());
                 bm.set_inventory_lim_dmt(sa_inventory_lim_dmt.value());
                 bm.set_inventory_lim_ni(sa_inventory_lim_ni.value());
                 bm.set_max_mining(sa_max_mining.value());
                 bm.set_max_production(sa_max_production.value());
                 bm.set_moisture_lim(sa_moisture_lim.value());
                 bm.set_moisture_sap(sa_moisture_sap.value());
-                bm.set_recovery_lim(sa_recovery_lim.value());
                 bm.set_recovery_sap(sa_recovery_sap.value());
                 bm.set_sales_lim(sa_sales_lim.value());
                 bm.set_sales_sap(sa_sales_sap.value());
@@ -816,10 +801,6 @@ fn build_ui(app: &Application) {
     ));
     button_gd.connect_clicked(glib::clone!(
         #[weak]
-        db_conveying,
-        #[weak]
-        sa_conveyor_recovery,
-        #[weak]
         sa_inventory_lim_dmt,
         #[weak]
         sa_inventory_lim_ni,
@@ -832,23 +813,18 @@ fn build_ui(app: &Application) {
         #[weak]
         sa_moisture_sap,
         #[weak]
-        sa_recovery_lim,
-        #[weak]
         sa_recovery_sap,
         #[weak]
         sa_sales_lim,
         #[weak]
         sa_sales_sap,
         move |_| {
-            db_conveying.set_editable(false);
-            sa_conveyor_recovery.set_editable(false);
             sa_inventory_lim_dmt.set_editable(false);
             sa_inventory_lim_ni.set_editable(false);
             sa_max_mining.set_editable(false);
             sa_max_production.set_editable(false);
             sa_moisture_lim.set_editable(false);
             sa_moisture_sap.set_editable(false);
-            sa_recovery_lim.set_editable(false);
             sa_recovery_sap.set_editable(false);
             sa_sales_lim.set_editable(false);
             sa_sales_sap.set_editable(false);
@@ -861,7 +837,6 @@ fn build_ui(app: &Application) {
                 bm.set_max_production(sa_max_production.value());
                 bm.set_moisture_lim(sa_moisture_lim.value());
                 bm.set_moisture_sap(sa_moisture_sap.value());
-                bm.set_recovery_lim(sa_recovery_lim.value());
                 bm.set_recovery_sap(sa_recovery_sap.value());
                 bm.set_sales_lim(sa_sales_lim.value());
                 bm.set_sales_sap(sa_sales_sap.value());
