@@ -63,8 +63,18 @@ pub struct BlockModel {
     // Used for max flow - min cut algorithm
     graph: Option<Arc<Mutex<Dinic<i64>>>>,
 
+    // Computed annual targets
+    dmt_lim: Option<f64>,
+    dmt_sap: Option<f64>,
+    ni_lim: Option<f64>,
+    ni_sap: Option<f64>,
+
     // Time stamp of initialization
     timestamp: String,
+
+    // Estimated life
+    year_lim: Option<f64>,
+    year_sap: Option<f64>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -88,9 +98,65 @@ pub struct Config {
     pub max_production: Option<f64>,     // Annual production limit in wet metric tons
     pub moisture_lim: Option<f64>,       // Moisture percentage of limonite
     pub moisture_sap: Option<f64>,       // Moisture percentage of saprolite
-    pub recovery_sap: Option<f64>,       // Saleable portion of extracted saprolite in percentage
+    pub recovery_sap: Option<f64>,       // Saleable portion of extracted saprolite
     pub sales_lim: Option<f64>,          // Annual sales target for limonite in WMT
     pub sales_sap: Option<f64>,          // Annual sales target for saprolite in WMT
+}
+
+impl Block {
+    pub fn dmt_ore_lim(&self) -> f64 {
+        if self.ore_lim {
+            self.dmt_lim.unwrap() * self.recovery_lim.unwrap()
+        } else {
+            0.0
+        }
+    }
+
+    pub fn dmt_ore_sap(&self, recovery: f64) -> f64 {
+        if self.ore_sap {
+            self.dmt_sap.unwrap() * recovery
+        } else {
+            0.0
+        }
+    }
+
+    pub fn wmt_ore_lim(&self, moisture: f64) -> f64 {
+        if self.ore_lim {
+            100.0 * self.dmt_ore_lim() / (100.0 - moisture)
+        } else {
+            0.0
+        }
+    }
+
+    pub fn wmt_ore_sap(&self, moisture: f64, recovery: f64) -> f64 {
+        if self.ore_sap {
+            100.0 * self.dmt_ore_sap(recovery) / (100.0 - moisture)
+        } else {
+            0.0
+        }
+    }
+
+    pub fn wmt_waste(
+        &self,
+        moisture_lim: f64,
+        moisture_sap: f64,
+        recovery_lim: f64,
+        recovery_sap: f64,
+    ) -> f64 {
+        // TODO: Hard-coded rock moisture for now.
+        let mut wmt = self.dmt_rck.unwrap() * 100.0 / (100.0 - 17.14);
+        if !self.ore_lim {
+            wmt += 100.0 * self.dmt_lim.unwrap() / (100.0 - moisture_lim);
+        } else {
+            wmt += 100.0 * self.dmt_lim.unwrap() * (1.0 - recovery_lim) / (100.0 - moisture_lim);
+        }
+        if !self.ore_sap {
+            wmt += 100.0 * self.dmt_sap.unwrap() / (100.0 - moisture_sap);
+        } else {
+            wmt += 100.0 * self.dmt_sap.unwrap() * (1.0 - recovery_sap) / (100.0 - moisture_sap);
+        }
+        wmt
+    }
 }
 
 impl BlockModel {
@@ -216,6 +282,36 @@ impl BlockModel {
         toast.set_label("Performing vacuum analyze...");
         _query = client.execute(sql.as_str(), &[]).await?;
         Ok(())
+    }
+
+    fn compute_target(&mut self) {
+        let inventory_lim_dmt = self.config.inventory_lim_dmt.unwrap();
+        let moisture_lim = self.config.moisture_lim.unwrap();
+        let moisture_sap = self.config.moisture_sap.unwrap();
+        let recovery_sap = self.config.recovery_sap.unwrap();
+        let sales_lim = self.config.sales_lim.unwrap();
+        let sales_sap = self.config.sales_sap.unwrap();
+
+        let mut dmt_lim = 0.0;
+        let mut dmt_sap = 0.0;
+        let mut dmt_ni_lim = 0.0;
+        let mut dmt_ni_sap = 0.0;
+
+        for block in &self.blocks {
+            dmt_lim += block.borrow().dmt_ore_lim();
+            dmt_sap += block.borrow().dmt_ore_sap(recovery_sap);
+            dmt_ni_lim += block.borrow().dmt_ore_lim() * block.borrow().ni_lim.unwrap();
+            dmt_ni_sap += block.borrow().dmt_ore_sap(recovery_sap) * block.borrow().ni_sap.unwrap();
+        }
+
+        self.dmt_lim = Some(
+            (dmt_lim / (dmt_lim + inventory_lim_dmt)) * sales_lim * (100.0 - moisture_lim) / 100.0,
+        );
+        self.dmt_sap = Some(sales_sap * (100.0 - moisture_sap) / 100.0);
+        self.ni_lim = Some(dmt_ni_lim / dmt_lim);
+        self.ni_sap = Some(dmt_ni_sap / dmt_sap);
+        self.year_lim = Some(dmt_lim / self.dmt_lim.unwrap());
+        self.year_sap = Some(dmt_sap / self.dmt_sap.unwrap());
     }
 
     fn initialize_graph(&mut self) -> Result<(), Box<dyn Error>> {
@@ -522,6 +618,7 @@ impl BlockModel {
                             };
                             self.blocks.push(Rc::new(RefCell::new(block)));
                         }
+                        self.compute_target();
                         Ok(())
                     } else {
                         Err("Limonite recovery field empty.".into())
@@ -537,6 +634,9 @@ impl BlockModel {
         }
     }
 
+    pub async fn schedule_greedy(&mut self) -> Result<(), Box<dyn Error>> {
+        Ok(())
+    }
     pub fn config_path(&self) -> PathBuf {
         let mut path = config_dir().unwrap_or_else(|| PathBuf::from("."));
         path.push("lomoptim");
@@ -586,7 +686,13 @@ impl BlockModel {
             config: Config::new(),
             db_client: None,
             graph: None,
+            dmt_lim: None,
+            dmt_sap: None,
+            ni_lim: None,
+            ni_sap: None,
             timestamp: "".to_string(),
+            year_lim: None,
+            year_sap: None,
         }
     }
 

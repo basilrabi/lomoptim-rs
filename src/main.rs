@@ -818,6 +818,8 @@ fn build_ui(app: &Application) {
         sa_sales_lim,
         #[weak]
         sa_sales_sap,
+        #[weak]
+        toast_overlay,
         move |_| {
             sa_inventory_lim_dmt.set_editable(false);
             sa_inventory_lim_ni.set_editable(false);
@@ -842,6 +844,18 @@ fn build_ui(app: &Application) {
                 bm.set_sales_sap(sa_sales_sap.value());
                 let _ = bm.save_config().expect("Config not saved.");
             }
+            MainContext::default().spawn_local(async move {
+                match bm_clone.borrow_mut().schedule_greedy().await {
+                    Ok(_) => {
+                        toast_overlay.add_toast(Toast::new("Greedy assignment completed."));
+                    }
+                    Err(e) => {
+                        toast_overlay.add_toast(Toast::new(
+                            format!("Greedy assignment failed: {}", e.to_string()).as_str(),
+                        ));
+                    }
+                }
+            });
         }
     ));
 
