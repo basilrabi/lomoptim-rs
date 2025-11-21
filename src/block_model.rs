@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::to_string_pretty;
 use std::{
     cell::RefCell,
+    collections::{HashSet, VecDeque},
     error::Error,
     fs::{create_dir_all, write},
     path::PathBuf,
@@ -27,6 +28,9 @@ pub struct Block {
 
     // Blocks which are required to be excavated first to have a valid mining sequence.
     dependencies: Vec<Weak<RefCell<Block>>>,
+
+    // Blocks which may be exposed once Self is excavated.
+    dependents: Vec<Weak<RefCell<Block>>>,
 
     // Dry weights of each rock type in the block.
     dmt_lim: Option<f64>,
@@ -68,6 +72,30 @@ pub struct BlockModel {
     dmt_sap: Option<f64>,
     ni_lim: Option<f64>,
     ni_sap: Option<f64>,
+
+    // Value/dmt range of blocks
+    max_rank: i64,
+    max_value: i64,
+    min_value: i64,
+
+    // Fields needed to improve seach for mineable blocks.
+    dependency_count: Vec<usize>,
+    ready_queue: VecDeque<usize>,
+    ready_set: HashSet<usize>,
+
+    // Yearly assignment summaries
+    s_block_count: Option<Arc<Mutex<Vec<i64>>>>,
+    s_dmt_lim: Option<Arc<Mutex<Vec<f64>>>>,
+    s_dmt_lim_ni: Option<Arc<Mutex<Vec<f64>>>>,
+    s_dmt_sap: Option<Arc<Mutex<Vec<f64>>>>,
+    s_dmt_sap_ni: Option<Arc<Mutex<Vec<f64>>>>,
+    s_rank: Option<Arc<Mutex<Vec<i64>>>>,
+    s_wmt_ore: Option<Arc<Mutex<Vec<f64>>>>,
+    s_wmt_waste: Option<Arc<Mutex<Vec<f64>>>>,
+    s_value: Option<Arc<Mutex<Vec<i64>>>>,
+
+    // Year wherein each block will be mined.
+    schedule: Option<Arc<Mutex<Vec<usize>>>>,
 
     // Time stamp of initialization
     timestamp: String,
@@ -120,6 +148,25 @@ impl Block {
         }
     }
 
+    pub fn new(id: i64, row_id: i64, value: i64) -> Block {
+        Block {
+            id: id,
+            row_id: row_id as usize,
+            dependencies: Vec::new(),
+            dependents: Vec::new(),
+            dmt_lim: None,
+            dmt_rck: None,
+            dmt_sap: None,
+            ni_lim: None,
+            ni_sap: None,
+            ore_lim: false,
+            ore_sap: false,
+            rank: None,
+            recovery_lim: None,
+            value: Some(value),
+        }
+    }
+
     pub fn wmt_ore_lim(&self, moisture: f64) -> f64 {
         if self.ore_lim {
             100.0 * self.dmt_ore_lim() / (100.0 - moisture)
@@ -136,19 +183,14 @@ impl Block {
         }
     }
 
-    pub fn wmt_waste(
-        &self,
-        moisture_lim: f64,
-        moisture_sap: f64,
-        recovery_lim: f64,
-        recovery_sap: f64,
-    ) -> f64 {
+    pub fn wmt_waste(&self, moisture_lim: f64, moisture_sap: f64, recovery_sap: f64) -> f64 {
         // TODO: Hard-coded rock moisture for now.
         let mut wmt = self.dmt_rck.unwrap() * 100.0 / (100.0 - 17.14);
         if !self.ore_lim {
             wmt += 100.0 * self.dmt_lim.unwrap() / (100.0 - moisture_lim);
         } else {
-            wmt += 100.0 * self.dmt_lim.unwrap() * (1.0 - recovery_lim) / (100.0 - moisture_lim);
+            wmt += 100.0 * self.dmt_lim.unwrap() * (1.0 - self.recovery_lim.unwrap())
+                / (100.0 - moisture_lim);
         }
         if !self.ore_sap {
             wmt += 100.0 * self.dmt_sap.unwrap() / (100.0 - moisture_sap);
@@ -188,6 +230,10 @@ impl BlockModel {
                 .borrow_mut()
                 .dependencies
                 .push(Rc::downgrade(&requirement));
+            requirement
+                .borrow_mut()
+                .dependents
+                .push(Rc::downgrade(&block));
         }
         sql = format!(
             "
@@ -216,6 +262,10 @@ impl BlockModel {
                 .borrow_mut()
                 .dependencies
                 .push(Rc::downgrade(&requirement));
+            requirement
+                .borrow_mut()
+                .dependents
+                .push(Rc::downgrade(&block));
         }
         Ok(())
     }
@@ -302,6 +352,13 @@ impl BlockModel {
             dmt_sap += block.borrow().dmt_ore_sap(recovery_sap);
             dmt_ni_lim += block.borrow().dmt_ore_lim() * block.borrow().ni_lim.unwrap();
             dmt_ni_sap += block.borrow().dmt_ore_sap(recovery_sap) * block.borrow().ni_sap.unwrap();
+            let dep_count = block.borrow().dependencies.len();
+            if dep_count == 0 {
+                let row_id = block.borrow().row_id;
+                self.ready_queue.push_back(row_id);
+                self.ready_set.insert(row_id);
+            }
+            self.dependency_count.push(dep_count);
         }
 
         self.dmt_lim = Some(
@@ -312,6 +369,33 @@ impl BlockModel {
         self.ni_sap = Some(dmt_ni_sap / dmt_sap);
         self.year_lim = Some(dmt_lim / self.dmt_lim.unwrap());
         self.year_sap = Some(dmt_sap / self.dmt_sap.unwrap());
+    }
+
+    fn connection_params(&self) -> Option<String> {
+        if let Some(db_host) = &self.config.db_host {
+            if let Some(db_name) = &self.config.db_name {
+                if let Some(db_user) = &self.config.db_user {
+                    if let Some(db_password) = &self.config.db_password {
+                        Some(format!(
+                            "postgres://{}:{}@{}/{}?application_name=lomoptim-{}",
+                            db_user,
+                            db_password,
+                            db_host,
+                            db_name,
+                            whoami::username()
+                        ))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        }
     }
 
     fn initialize_graph(&mut self) -> Result<(), Box<dyn Error>> {
@@ -325,15 +409,135 @@ impl BlockModel {
                 graph.add_edge(block.borrow().row_id, sink, -block.borrow().value.unwrap());
             }
             for dep in &block.borrow().dependencies {
-                if let Some(dep_strong) = dep.upgrade() {
-                    graph.add_edge(block.borrow().row_id, dep_strong.borrow().row_id, i64::MAX);
-                } else {
-                    return Err("Empty dependency pointer".into());
-                }
+                graph.add_edge(
+                    block.borrow().row_id,
+                    dep.upgrade().unwrap().borrow().row_id,
+                    i64::MAX,
+                );
             }
         }
         self.graph = Some(Arc::new(Mutex::new(graph)));
         Ok(())
+    }
+
+    fn get_mineable_blocks(&self, year: usize) -> Vec<usize> {
+        let dmt_lim_running = self.s_dmt_lim.as_ref().unwrap().lock().unwrap()[year - 1];
+        let dmt_lim_target = self.dmt_lim.unwrap();
+        let dmt_sap_running = self.s_dmt_sap.as_ref().unwrap().lock().unwrap()[year - 1];
+        let dmt_sap_target = self.dmt_sap.unwrap();
+        let max_wmt_mined = self.config.max_mining.unwrap();
+        let max_wmt_produced = self.config.max_production.unwrap();
+        let moisture_lim = self.config.moisture_lim.unwrap();
+        let moisture_sap = self.config.moisture_sap.unwrap();
+        let recovery_sap = self.config.recovery_sap.unwrap();
+        let wmt_running_production = self.s_wmt_ore.as_ref().unwrap().lock().unwrap()[year - 1];
+        let wmt_running_waste = self.s_wmt_waste.as_ref().unwrap().lock().unwrap()[year - 1];
+        let wmt_running_mining = wmt_running_production + wmt_running_waste;
+        let mut blocks: Vec<(usize, i64)> = self
+            .ready_queue
+            .iter()
+            .map(|x| (*x, self.blocks[*x].borrow().rank.unwrap()))
+            .collect();
+        blocks.sort_by_key(|k| k.1);
+        let mut n = 0;
+
+        // TODO: Assumed daily mining capacity.
+        // Should be set as variable.
+        let capacity = 50000.0;
+
+        let mut dmt_lim = 0.0;
+        let mut dmt_sap = 0.0;
+        let mut mineable = Vec::new();
+        let mut wmt_mined = 0.0;
+        let mut wmt_produced = 0.0;
+        while n < blocks.len() {
+            let bm_block = self.blocks[blocks[n].0].borrow();
+            dmt_lim += bm_block.dmt_ore_lim();
+            dmt_sap += bm_block.dmt_ore_sap(recovery_sap);
+            wmt_produced += bm_block.wmt_ore_lim(moisture_lim);
+            wmt_produced += bm_block.wmt_ore_sap(moisture_sap, recovery_sap);
+            wmt_mined += wmt_produced;
+            wmt_mined += bm_block.wmt_waste(moisture_lim, moisture_sap, recovery_sap);
+            if wmt_mined > capacity
+                || (wmt_running_production + wmt_produced) > max_wmt_produced
+                || (wmt_running_mining + wmt_mined) > max_wmt_mined
+            {
+                break;
+            }
+            mineable.push(bm_block.row_id);
+            n += 1;
+            if (dmt_lim_running + dmt_lim) > dmt_lim_target
+                && (dmt_sap_running + dmt_sap) > dmt_sap_target
+            {
+                break;
+            }
+        }
+        mineable
+    }
+
+    fn get_schema(&self) -> String {
+        if let Some(schema) = &self.config.db_schema {
+            schema.to_string()
+        } else {
+            "public".to_string()
+        }
+    }
+
+    fn mine_block(&mut self, block: usize, year: usize) {
+        let c_schedule = Arc::clone(self.schedule.as_ref().unwrap());
+        let mut schedule = c_schedule.lock().unwrap();
+        schedule[block] = year;
+        let moisture_lim = self.config.moisture_lim.unwrap();
+        let moisture_sap = self.config.moisture_sap.unwrap();
+        let recovery_sap = self.config.recovery_sap.unwrap();
+        let mut block_count = self.s_block_count.as_ref().unwrap().lock().unwrap();
+        let mut dmt_lim = self.s_dmt_lim.as_ref().unwrap().lock().unwrap();
+        let mut dmt_lim_ni = self.s_dmt_lim_ni.as_ref().unwrap().lock().unwrap();
+        let mut dmt_sap = self.s_dmt_sap.as_ref().unwrap().lock().unwrap();
+        let mut dmt_sap_ni = self.s_dmt_sap_ni.as_ref().unwrap().lock().unwrap();
+        let mut rank_sum = self.s_rank.as_ref().unwrap().lock().unwrap();
+        let mut wmt_ore = self.s_wmt_ore.as_ref().unwrap().lock().unwrap();
+        let mut wmt_waste = self.s_wmt_waste.as_ref().unwrap().lock().unwrap();
+        let mut value = self.s_value.as_ref().unwrap().lock().unwrap();
+        let bm_block = self.blocks[block].borrow();
+        block_count[year - 1] += 1;
+        dmt_lim[year - 1] += bm_block.dmt_ore_lim();
+        dmt_lim_ni[year - 1] += bm_block.dmt_ore_lim() * bm_block.ni_lim.unwrap();
+        dmt_sap[year - 1] += bm_block.dmt_ore_sap(recovery_sap);
+        dmt_sap_ni[year - 1] += bm_block.dmt_ore_sap(recovery_sap) * bm_block.ni_sap.unwrap();
+        rank_sum[year - 1] += bm_block.rank.unwrap();
+        wmt_ore[year -1] +=
+            bm_block.wmt_ore_lim(moisture_lim) + bm_block.wmt_ore_sap(moisture_sap, recovery_sap);
+        wmt_waste[year - 1] += bm_block.wmt_waste(moisture_lim, moisture_sap, recovery_sap);
+        value[year - 1] += bm_block.value.unwrap();
+
+        println!("Year {}; Blocks: {}; Ore: {}; Waste: {}", year, block_count[year - 1], wmt_ore[year - 1], wmt_waste[year - 1]);
+
+        if self.ready_set.remove(&block) {
+            if let Some(pos) = self.ready_queue.iter().position(|&i| i == block) {
+                self.ready_queue.remove(pos);
+                for dependent in &bm_block.dependents {
+                    let dep_block = dependent.upgrade().unwrap();
+                    let dep_idx = dep_block.borrow().row_id;
+                    if self.dependency_count[dep_idx] > 0 {
+                        self.dependency_count[dep_idx] -= 1;
+                        if self.dependency_count[dep_idx] == 0 {
+                            if self.ready_set.insert(dep_idx) {
+                                self.ready_queue.push_back(dep_idx);
+                            } else {
+                                panic!("Id not inserted.");
+                            }
+                        }
+                    } else {
+                        panic!("Unusual dependency count,");
+                    }
+                }
+            } else {
+                panic!("Block is not in ready queue.");
+            }
+        } else {
+            panic!("Block is not in ready set.");
+        }
     }
 
     pub async fn connect(&mut self) -> Result<(), Box<dyn Error>> {
@@ -458,7 +662,7 @@ impl BlockModel {
                         select
                             row_number() over(order by id) - 1 row_id,
                             id::bigint,
-                            (({}) * 100.0)::bigint block_value,
+                            (({}) * 100)::bigint block_value,
                             geom,
                             geom_adjacent,
                             bench
@@ -490,21 +694,8 @@ impl BlockModel {
                     toast.set_label("Importing block data...");
                     let rows = client.query(sql.as_str(), &[]).await?;
                     for row in rows {
-                        let block = Block {
-                            id: row.get("id"),
-                            row_id: row.get::<&str, i64>("row_id") as usize,
-                            dependencies: Vec::new(),
-                            dmt_lim: None,
-                            dmt_rck: None,
-                            dmt_sap: None,
-                            ni_lim: None,
-                            ni_sap: None,
-                            ore_lim: false,
-                            ore_sap: false,
-                            rank: None,
-                            recovery_lim: None,
-                            value: Some(row.get("block_value")),
-                        };
+                        let block =
+                            Block::new(row.get("id"), row.get("row_id"), row.get("block_value"));
                         self.blocks.push(Rc::new(RefCell::new(block)));
                     }
                     _ = &self.build_block_dependency(toast).await?;
@@ -526,6 +717,7 @@ impl BlockModel {
         let local = Local::now();
         let remaining = &self.config.db_remaining.as_ref().unwrap();
         let table = &self.config.db_table.as_ref().unwrap();
+        let value_field = &self.config.db_value.as_ref().unwrap();
         self.timestamp = local.format("%Y-%m-%d %H:%M:%S").to_string();
         if let Some(ore_lim) = &self.config.db_ore_lim {
             if let Some(ore_sap) = &self.config.db_ore_sap {
@@ -544,8 +736,9 @@ impl BlockModel {
                             select
                                 row_number() over(order by bm.id) - 1 row_id,
                                 bm.id::bigint,
+                                (({}) * 100 / (dmt_lim + dmt_rck + dmt_sap))::bigint block_value,
                                 (({}) * dmt_lim)::double precision dmt_lim,
-                                (({}) * dmt_sap)::double precision dmt_rck,
+                                (({}) * dmt_rck)::double precision dmt_rck,
                                 (({}) * dmt_sap)::double precision dmt_sap,
                                 lim_ni::double precision,
                                 sap_ni::double precision,
@@ -562,6 +755,7 @@ impl BlockModel {
                             ",
                             &self.get_schema(),
                             whoami::username(),
+                            value_field,
                             remaining,
                             remaining,
                             remaining,
@@ -583,6 +777,7 @@ impl BlockModel {
                             select
                                 id,
                                 row_id,
+                                block_value,
                                 dmt_lim,
                                 dmt_rck,
                                 dmt_sap,
@@ -600,25 +795,53 @@ impl BlockModel {
                         );
                         toast.set_label("Importing block data...");
                         let rows = client.query(sql.as_str(), &[]).await?;
+                        let mut max_rank = 0;
+                        let mut max_value = 0;
+                        let mut min_value = 0;
                         for row in rows {
-                            let block = Block {
-                                id: row.get("id"),
-                                row_id: row.get::<&str, i64>("row_id") as usize,
-                                dependencies: Vec::new(),
-                                dmt_lim: Some(row.get("dmt_lim")),
-                                dmt_rck: Some(row.get("dmt_rck")),
-                                dmt_sap: Some(row.get("dmt_sap")),
-                                ni_lim: Some(row.get("lim_ni")),
-                                ni_sap: Some(row.get("sap_ni")),
-                                ore_lim: row.get("ore_lim"),
-                                ore_sap: row.get("ore_sap"),
-                                rank: Some(row.get("mining_rank")),
-                                recovery_lim: Some(row.get("recovery_lim")),
-                                value: None,
-                            };
+                            let mut block = Block::new(
+                                row.get("id"),
+                                row.get("row_id"),
+                                row.get("block_value"),
+                            );
+                            block.dmt_lim = Some(row.get("dmt_lim"));
+                            block.dmt_rck = Some(row.get("dmt_rck"));
+                            block.dmt_sap = Some(row.get("dmt_sap"));
+                            block.ni_lim = Some(row.get("lim_ni"));
+                            block.ni_sap = Some(row.get("sap_ni"));
+                            block.ore_lim = row.get("ore_lim");
+                            block.ore_sap = row.get("ore_sap");
+                            block.rank = Some(row.get("mining_rank"));
+                            block.recovery_lim = Some(row.get("recovery_lim"));
+                            let rank = block.rank.unwrap();
+                            let value = block.value.unwrap();
+                            if max_rank < rank {
+                                max_rank = rank;
+                            }
+                            if max_value < value {
+                                max_value = value;
+                            }
+                            if min_value > value {
+                                min_value = value;
+                            }
                             self.blocks.push(Rc::new(RefCell::new(block)));
                         }
+                        _ = &self.build_block_dependency(toast).await?;
+                        self.max_rank = max_rank;
+                        self.max_value = max_value;
+                        self.min_value = min_value;
                         self.compute_target();
+                        let years = (self.year_lim.unwrap() + self.year_sap.unwrap()) as usize;
+                        self.s_block_count = Some(Arc::new(Mutex::new(vec![0; years])));
+                        self.s_dmt_lim = Some(Arc::new(Mutex::new(vec![0.0; years])));
+                        self.s_dmt_lim_ni = Some(Arc::new(Mutex::new(vec![0.0; years])));
+                        self.s_dmt_sap = Some(Arc::new(Mutex::new(vec![0.0; years])));
+                        self.s_dmt_sap_ni = Some(Arc::new(Mutex::new(vec![0.0; years])));
+                        self.s_rank = Some(Arc::new(Mutex::new(vec![0; years])));
+                        self.s_wmt_ore = Some(Arc::new(Mutex::new(vec![0.0; years])));
+                        self.s_wmt_waste = Some(Arc::new(Mutex::new(vec![0.0; years])));
+                        self.s_value = Some(Arc::new(Mutex::new(vec![0; years])));
+                        self.schedule = Some(Arc::new(Mutex::new(vec![0; self.blocks.len()])));
                         Ok(())
                     } else {
                         Err("Limonite recovery field empty.".into())
@@ -635,8 +858,26 @@ impl BlockModel {
     }
 
     pub async fn schedule_greedy(&mut self) -> Result<(), Box<dyn Error>> {
+        let mut dmt_lim = 0.0;
+        let mut dmt_sap = 0.0;
+        let mut wmt_mined = 0.0;
+        let mut wmt_produced = 0.0;
+        let mut year = 1;
+        while self.ready_queue.len() > 0 {
+            println!("Start");
+            let blocks = self.get_mineable_blocks(year);
+            if blocks.len() > 0 {
+                for block in blocks {
+                    println!("Block: {}", block);
+                    self.mine_block(block, year);
+                }
+            } else {
+                year += 1;
+            }
+        }
         Ok(())
     }
+
     pub fn config_path(&self) -> PathBuf {
         let mut path = config_dir().unwrap_or_else(|| PathBuf::from("."));
         path.push("lomoptim");
@@ -645,51 +886,32 @@ impl BlockModel {
         path
     }
 
-    pub fn connection_params(&self) -> Option<String> {
-        if let Some(db_host) = &self.config.db_host {
-            if let Some(db_name) = &self.config.db_name {
-                if let Some(db_user) = &self.config.db_user {
-                    if let Some(db_password) = &self.config.db_password {
-                        Some(format!(
-                            "postgres://{}:{}@{}/{}?application_name=lomoptim-{}",
-                            db_user,
-                            db_password,
-                            db_host,
-                            db_name,
-                            whoami::username()
-                        ))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        } else {
-            None
-        }
-    }
-
-    pub fn get_schema(&self) -> String {
-        if let Some(schema) = &self.config.db_schema {
-            schema.to_string()
-        } else {
-            "public".to_string()
-        }
-    }
-
     pub fn new() -> BlockModel {
         BlockModel {
             blocks: Vec::new(),
             config: Config::new(),
             db_client: None,
+            dependency_count: Vec::new(),
             graph: None,
             dmt_lim: None,
             dmt_sap: None,
+            max_rank: 0,
+            max_value: 0,
+            min_value: 0,
             ni_lim: None,
             ni_sap: None,
+            ready_queue: VecDeque::new(),
+            ready_set: HashSet::new(),
+            s_block_count: None,
+            s_dmt_lim: None,
+            s_dmt_lim_ni: None,
+            s_dmt_sap: None,
+            s_dmt_sap_ni: None,
+            s_rank: None,
+            s_wmt_ore: None,
+            s_wmt_waste: None,
+            s_value: None,
+            schedule: None,
             timestamp: "".to_string(),
             year_lim: None,
             year_sap: None,
