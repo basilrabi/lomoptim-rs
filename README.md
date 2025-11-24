@@ -10,5 +10,6 @@ A strategic mine planning tool implemented in Rust.
 - mesa-libGLES
 
 
-## Command isntalling for installing Fedora 43 via Windows Subsystem for Linux (WSL)
+## Command for installing Fedora 43 via Windows Subsystem for Linux (WSL)
+"wsl.exe --update"
 "wsl.exe --install FedoraLinux-43"
