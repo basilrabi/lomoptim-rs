@@ -5,7 +5,7 @@ use adw::{
     Application, ApplicationWindow, ButtonContent, EntryRow, HeaderBar, PasswordEntryRow, SpinRow,
     Spinner, Toast, ToastOverlay, ViewStack, ViewSwitcher, WindowTitle, prelude::*,
 };
-use block_model::{BlockModel, Config};
+use block_model::{BlockModel, Config, export_lom, get_maxflow, schedule_greedy};
 use gtk::{
     Adjustment, Box, Button, IconTheme, Label, ListBox, Orientation,
     gdk::Display,
@@ -13,7 +13,10 @@ use gtk::{
     glib::{self, ExitCode, MainContext},
 };
 use serde_json::from_str;
-use std::{cell::RefCell, fs::read_to_string, rc::Rc};
+use std::{
+    fs::read_to_string,
+    sync::{Arc, Mutex},
+};
 
 const APP_ID: &str = "org.gtk_rs.lomoptim";
 const SUB_TITLE: &str = "Life of Mine Optimizer";
@@ -30,12 +33,12 @@ fn build_ui(app: &Application) {
     let adj_recovery_sap = Adjustment::new(0.95, 0.5, 1.0, 0.0001, 0.0001, 0.0);
     let adj_sales_lim = Adjustment::new(6000000.0, 0.0, 11000000.0, 100000.0, 100000.0, 0.0);
     let adj_sales_sap = Adjustment::new(4000000.0, 0.0, 11000000.0, 50000.0, 50000.0, 0.0);
-    let block_model = Rc::new(RefCell::new(BlockModel::new()));
-    let block_model_clone_a = Rc::clone(&block_model);
-    let block_model_clone_b = Rc::clone(&block_model);
-    let block_model_clone_c = Rc::clone(&block_model);
-    let block_model_clone_d = Rc::clone(&block_model);
-    let block_model_clone_e = Rc::clone(&block_model);
+    let block_model = Arc::new(Mutex::new(BlockModel::new()));
+    let block_model_clone_a = Arc::clone(&block_model);
+    let block_model_clone_b = Arc::clone(&block_model);
+    let block_model_clone_c = Arc::clone(&block_model);
+    let block_model_clone_d = Arc::clone(&block_model);
+    let block_model_clone_e = Arc::clone(&block_model);
     let box_page_block_model = Box::builder()
         .orientation(Orientation::Vertical)
         .hexpand(true)
@@ -299,7 +302,7 @@ fn build_ui(app: &Application) {
     view_stack.set_vexpand(true);
     window.set_content(Some(&toast_overlay));
 
-    match read_to_string(block_model_clone_c.borrow_mut().config_path()) {
+    match read_to_string(block_model_clone_c.lock().unwrap().config_path()) {
         Ok(path) => {
             let json: Config = from_str(&path).expect("Config not parsed");
             db_host.set_text(&json.db_host.unwrap_or_else(|| "".to_string()));
@@ -405,9 +408,9 @@ fn build_ui(app: &Application) {
             db_schema.set_editable(false);
             db_table.set_editable(false);
             db_value.set_editable(false);
-            let bm_clone = Rc::clone(&block_model);
+            let bm_clone = Arc::clone(&block_model);
             {
-                let mut bm = bm_clone.borrow_mut();
+                let mut bm = bm_clone.lock().unwrap();
                 bm.set_db_ore_lim(db_ore_lim.text().to_string());
                 bm.set_db_ore_sap(db_ore_sap.text().to_string());
                 bm.set_db_postfix(db_postfix.text().to_string());
@@ -440,7 +443,8 @@ fn build_ui(app: &Application) {
             toast_overlay.add_toast(spin_toast);
             MainContext::default().spawn_local(async move {
                 match bm_clone
-                    .borrow_mut()
+                    .lock()
+                    .unwrap()
                     .initialize_blockmodel(&spin_label)
                     .await
                 {
@@ -523,9 +527,9 @@ fn build_ui(app: &Application) {
             db_schema.set_editable(false);
             db_table.set_editable(false);
             db_value.set_editable(false);
-            let bm_clone = Rc::clone(&block_model_clone_d);
+            let bm_clone = Arc::clone(&block_model_clone_d);
             {
-                let mut bm = bm_clone.borrow_mut();
+                let mut bm = bm_clone.lock().unwrap();
                 bm.set_db_ore_lim(db_ore_lim.text().to_string());
                 bm.set_db_ore_sap(db_ore_sap.text().to_string());
                 bm.set_db_postfix(db_postfix.text().to_string());
@@ -549,7 +553,8 @@ fn build_ui(app: &Application) {
             toast_overlay.add_toast(spin_toast);
             MainContext::default().spawn_local(async move {
                 match bm_clone
-                    .borrow_mut()
+                    .lock()
+                    .unwrap()
                     .initialize_blockmodel_sa(&spin_label)
                     .await
                 {
@@ -652,9 +657,9 @@ fn build_ui(app: &Application) {
             button_ex.set_visible(false);
             buttoncontent_bm.set_icon_name("task");
             buttoncontent_ex.set_icon_name("task");
-            let bm_clone = Rc::clone(&block_model_clone_a);
+            let bm_clone = Arc::clone(&block_model_clone_a);
             {
-                let mut bm = bm_clone.borrow_mut();
+                let mut bm = bm_clone.lock().unwrap();
                 bm.set_db_host(db_host.text().to_string());
                 bm.set_db_name(db_name.text().to_string());
                 bm.set_db_ore_lim(db_ore_lim.text().to_string());
@@ -680,7 +685,7 @@ fn build_ui(app: &Application) {
                 let _ = bm.save_config().expect("Config not saved.");
             }
             MainContext::default().spawn_local(async move {
-                match bm_clone.borrow_mut().connect().await {
+                match bm_clone.lock().unwrap().connect().await {
                     Ok(_) => {
                         button_bm.set_visible(true);
                         buttoncontent_db.set_icon_name("check");
@@ -737,15 +742,16 @@ fn build_ui(app: &Application) {
             toast_overlay.add_toast(spin_toast);
             button_bm.set_sensitive(false);
             button_ex.set_sensitive(false);
-            let bm = Rc::clone(&block_model_clone_b);
-            let bm_clone = Rc::clone(&block_model_clone_b);
+            let bm = Arc::clone(&block_model_clone_b);
+            let bm_clone = Arc::clone(&block_model_clone_b);
+            let bm_clone2 = Arc::clone(&block_model_clone_b);
             {
-                let mut bm_mut = bm_clone.borrow_mut();
+                let mut bm_mut = bm_clone.lock().unwrap();
                 bm_mut.set_db_postfix(db_postfix.text().to_string());
                 let _ = bm_mut.save_config().expect("Config not saved.");
             }
             MainContext::default().spawn_local(async move {
-                match bm.borrow().get_maxflow().await {
+                match get_maxflow(bm).await {
                     Ok(cap) => {
                         let spinner = Spinner::new();
                         let spin_box = Box::builder()
@@ -761,7 +767,7 @@ fn build_ui(app: &Application) {
                             Toast::builder().custom_title(&spin_box).timeout(0).build();
                         toast_overlay.dismiss_all();
                         toast_overlay.add_toast(spin_toast);
-                        match bm.borrow().export_lom(&spin_label).await {
+                        match export_lom(bm_clone2, &spin_label).await {
                             Ok(_) => {
                                 button_bm.set_sensitive(true);
                                 button_bm_sa.set_visible(true);
@@ -801,6 +807,10 @@ fn build_ui(app: &Application) {
     ));
     button_gd.connect_clicked(glib::clone!(
         #[weak]
+        button_gd,
+        #[weak]
+        buttoncontent_gd,
+        #[weak]
         sa_inventory_lim_dmt,
         #[weak]
         sa_inventory_lim_ni,
@@ -830,9 +840,9 @@ fn build_ui(app: &Application) {
             sa_recovery_sap.set_editable(false);
             sa_sales_lim.set_editable(false);
             sa_sales_sap.set_editable(false);
-            let bm_clone = Rc::clone(&block_model_clone_e);
+            let bm_clone = Arc::clone(&block_model_clone_e);
             {
-                let mut bm = bm_clone.borrow_mut();
+                let mut bm = bm_clone.lock().unwrap();
                 bm.set_inventory_lim_dmt(sa_inventory_lim_dmt.value());
                 bm.set_inventory_lim_ni(sa_inventory_lim_ni.value());
                 bm.set_max_mining(sa_max_mining.value());
@@ -844,17 +854,31 @@ fn build_ui(app: &Application) {
                 bm.set_sales_sap(sa_sales_sap.value());
                 let _ = bm.save_config().expect("Config not saved.");
             }
+            let spinner = Spinner::new();
+            let spin_box = Box::builder()
+                .orientation(Orientation::Horizontal)
+                .spacing(12)
+                .build();
+            let spin_label = Label::new(Some("Assigning years greedily..."));
+            spin_box.append(&spinner);
+            spin_box.append(&spin_label);
+            let spin_toast = Toast::builder().custom_title(&spin_box).timeout(0).build();
+            toast_overlay.add_toast(spin_toast);
             MainContext::default().spawn_local(async move {
-                match bm_clone.borrow_mut().schedule_greedy().await {
+                match schedule_greedy(bm_clone).await {
                     Ok(_) => {
+                        buttoncontent_gd.set_icon_name("check");
+                        toast_overlay.dismiss_all();
                         toast_overlay.add_toast(Toast::new("Greedy assignment completed."));
                     }
                     Err(e) => {
+                        toast_overlay.dismiss_all();
                         toast_overlay.add_toast(Toast::new(
                             format!("Greedy assignment failed: {}", e.to_string()).as_str(),
                         ));
                     }
-                }
+                };
+                button_gd.set_sensitive(false);
             });
         }
     ));
