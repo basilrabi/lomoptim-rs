@@ -5,7 +5,7 @@ use adw::{
     Application, ApplicationWindow, ButtonContent, EntryRow, HeaderBar, PasswordEntryRow, SpinRow,
     Spinner, Toast, ToastOverlay, ViewStack, ViewSwitcher, WindowTitle, prelude::*,
 };
-use block_model::{BlockModel, Config, export_lom, get_maxflow, schedule_greedy};
+use block_model::{BlockModel, Config, export_lom, export_schedule, get_maxflow, schedule_greedy};
 use gtk::{
     Adjustment, Box, Button, IconTheme, Label, ListBox, Orientation,
     gdk::Display,
@@ -39,6 +39,7 @@ fn build_ui(app: &Application) {
     let block_model_clone_c = Arc::clone(&block_model);
     let block_model_clone_d = Arc::clone(&block_model);
     let block_model_clone_e = Arc::clone(&block_model);
+    let block_model_clone_f = Arc::clone(&block_model);
     let box_page_block_model = Box::builder()
         .orientation(Orientation::Vertical)
         .hexpand(true)
@@ -811,6 +812,8 @@ fn build_ui(app: &Application) {
         #[weak]
         buttoncontent_gd,
         #[weak]
+        button_sa,
+        #[weak]
         sa_inventory_lim_dmt,
         #[weak]
         sa_inventory_lim_ni,
@@ -864,9 +867,11 @@ fn build_ui(app: &Application) {
             spin_box.append(&spin_label);
             let spin_toast = Toast::builder().custom_title(&spin_box).timeout(0).build();
             toast_overlay.add_toast(spin_toast);
+            button_gd.set_sensitive(false);
             MainContext::default().spawn_local(async move {
                 match schedule_greedy(bm_clone).await {
                     Ok(_) => {
+                        button_sa.set_visible(true);
                         buttoncontent_gd.set_icon_name("check");
                         toast_overlay.dismiss_all();
                         toast_overlay.add_toast(Toast::new("Greedy assignment completed."));
@@ -878,7 +883,44 @@ fn build_ui(app: &Application) {
                         ));
                     }
                 };
-                button_gd.set_sensitive(false);
+            });
+        }
+    ));
+    button_sa.connect_clicked(glib::clone!(
+        #[weak]
+        toast_overlay,
+        move |_| {
+            let bm = Arc::clone(&block_model_clone_f);
+            let spinner = Spinner::new();
+            let spin_box = Box::builder()
+                .orientation(Orientation::Horizontal)
+                .spacing(12)
+                .build();
+            let spin_label = Label::new(Some("Exporting greedy schedule..."));
+            spin_box.append(&spinner);
+            spin_box.append(&spin_label);
+            let spin_toast = Toast::builder().custom_title(&spin_box).timeout(0).build();
+            toast_overlay.add_toast(spin_toast);
+            MainContext::default().spawn_local(async move {
+                match export_schedule(bm, "greedy".to_string(), &spin_label).await {
+                    Ok(_) => {
+                        toast_overlay.dismiss_all();
+                        toast_overlay.add_toast(Toast::new("Greedy schedule exported."));
+                    }
+                    Err(e) => {
+                        toast_overlay.dismiss_all();
+                        if let Some(source) = e.source() {
+                            toast_overlay.add_toast(Toast::new(
+                                format!("Greedy Schedule Export Failed: {}", source).as_str(),
+                            ));
+                        } else {
+                            toast_overlay.add_toast(Toast::new(
+                                format!("Greedy Schedule Export Failed: {}", e.to_string())
+                                    .as_str(),
+                            ));
+                        }
+                    }
+                }
             });
         }
     ));

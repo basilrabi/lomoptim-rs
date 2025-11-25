@@ -1087,6 +1087,84 @@ pub async fn export_lom(
     Ok(())
 }
 
+pub async fn export_schedule(
+    model: Arc<Mutex<BlockModel>>,
+    postfix: String,
+    toast: &Label,
+) -> Result<(), Box<dyn Error>> {
+    let bm = model.lock().unwrap();
+    let client = bm.db_client.as_ref().unwrap();
+    toast.set_label("Clearing export table...");
+    let mut sql = format!(
+        "drop table if exists \"{}\".\"lomoptim_{}_{}_{}\"",
+        bm.get_schema(),
+        whoami::username(),
+        bm.config.db_postfix.as_ref().unwrap(),
+        postfix
+    );
+    let mut _query = client.execute(sql.as_str(), &[]).await?;
+    sql = format!(
+        "
+        create table \"{}\".\"lomoptim_{}_{}_{}\" (
+            id bigint primary key,
+            year integer
+        )
+        ",
+        bm.get_schema(),
+        whoami::username(),
+        bm.config.db_postfix.as_ref().unwrap(),
+        postfix
+    );
+    toast.set_label("Creating export table...");
+    _query = client.execute(sql.as_str(), &[]).await?;
+    sql = format!(
+        "comment on table \"{}\".\"lomoptim_{}_{}_{}\" is '{}: {}'",
+        bm.get_schema(),
+        whoami::username(),
+        bm.config.db_postfix.as_ref().unwrap(),
+        postfix,
+        bm.timestamp,
+        bm.config.db_value.as_ref().unwrap()
+    );
+    _query = client.execute(sql.as_str(), &[]).await?;
+    sql = format!(
+        "copy \"{}\".\"lomoptim_{}_{}_{}\" (id, year) from stdin binary",
+        bm.get_schema(),
+        whoami::username(),
+        bm.config.db_postfix.as_ref().unwrap(),
+        postfix,
+    );
+    toast.set_label("Exporting schedule...");
+    let schedule = bm.schedule.as_ref().unwrap();
+    let sched = schedule.lock().unwrap();
+    let export: Vec<(i64, i32)> = sched
+        .iter()
+        .zip(bm.blocks.iter())
+        .map(|(year, block)| {
+            let b = block.lock().unwrap();
+            (b.id, *year as i32)
+        })
+        .collect();
+    let sink = client.copy_in(&sql).await?;
+    let writer = BinaryCopyInWriter::new(sink, &[Type::INT8, Type::INT4]);
+    let mut writer = Box::pin(writer);
+    for item in export {
+        let id: &(dyn ToSql + Sync) = &item.0;
+        let year: &(dyn ToSql + Sync) = &item.1;
+        writer.as_mut().write(&[id, year]).await?;
+    }
+    writer.as_mut().finish().await?;
+    sql = format!(
+        "vacuum analyze \"{}\".\"lomoptim_{}_{}_{}\"",
+        bm.get_schema(),
+        whoami::username(),
+        bm.config.db_postfix.as_ref().unwrap(),
+        postfix
+    );
+    _query = client.execute(sql.as_str(), &[]).await?;
+    Ok(())
+}
+
 pub async fn get_maxflow(model: Arc<Mutex<BlockModel>>) -> Result<i64, Box<dyn Error>> {
     let bm = model.lock().unwrap();
     let graph = bm.graph.as_ref().unwrap();
