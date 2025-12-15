@@ -95,6 +95,9 @@ pub struct BlockModel {
     // Year wherein each block will be mined.
     schedule: Option<Arc<Mutex<Vec<usize>>>>,
 
+    // Prioritization of blocks is switched from highest grade to lowest grade.
+    switch_assignment: bool,
+
     // Time stamp of initialization
     timestamp: String,
 
@@ -422,6 +425,77 @@ impl BlockModel {
         } else {
             None
         }
+    }
+
+    fn cost(&self) -> f64 {
+        let year_lim = self.year_lim.unwrap() as usize;
+        let year_sap = self.year_sap.unwrap() as usize;
+
+        let limit_extraction = self.config.max_mining.unwrap();
+        let limit_production = self.config.max_production.unwrap();
+        let t_dmt_lim = self.dmt_lim.unwrap();
+        let t_dmt_sap = self.dmt_sap.unwrap();
+        let t_ni_lim = self.ni_lim.unwrap();
+        let t_ni_sap = self.ni_sap.unwrap();
+
+        let mut cost_extraction = 0.0;
+        let mut cost_lim_dmt = 0.0;
+        let mut cost_lim_ni = 0.0;
+        let mut cost_production = 0.0;
+        let mut cost_rank = 0.0;
+        let mut cost_sap_dmt = 0.0;
+        let mut cost_sap_ni = 0.0;
+        let mut npv = 0.0;
+        let mut value_sum = 0.0;
+
+        let block_count = self.s_block_count.as_ref().unwrap().lock().unwrap();
+        let dmt_lim = self.s_dmt_lim.as_ref().unwrap().lock().unwrap();
+        let dmt_lim_ni =self.s_dmt_lim_ni.as_ref().unwrap().lock().unwrap();
+        let dmt_sap = self.s_dmt_sap.as_ref().unwrap().lock().unwrap();
+        let dmt_sap_ni =self.s_dmt_sap_ni.as_ref().unwrap().lock().unwrap();
+        let rank = self.s_rank.as_ref().unwrap().lock().unwrap();
+        let wmt_ore = self.s_wmt_ore.as_ref().unwrap().lock().unwrap();
+        let wmt_waste = self.s_wmt_waste.as_ref().unwrap().lock().unwrap();
+        let value = self.s_value.as_ref().unwrap().lock().unwrap();
+
+        let mut n = 0;
+        while n < year_lim || n < year_sap {
+            if n < year_lim {
+                if dmt_lim[n] > t_dmt_lim {
+                    cost_lim_dmt += dmt_lim[n] - t_dmt_lim;
+                } else {
+                    cost_lim_dmt += 2.0 * (t_dmt_lim - dmt_lim[n])
+                }
+                cost_lim_ni += ((dmt_lim_ni[n] / dmt_lim[n]) - t_ni_lim).abs()
+            }
+            if n < year_sap {
+                if dmt_sap[n] > t_dmt_sap {
+                    cost_sap_dmt += dmt_sap[n] - t_dmt_sap;
+                } else {
+                    cost_sap_dmt += 2.0 * (t_dmt_sap - dmt_sap[n])
+                }
+                cost_sap_ni += ((dmt_sap_ni[n] / dmt_sap[n]) - t_ni_sap).abs()
+            }
+            if wmt_ore[n] > limit_production {
+                cost_production += wmt_ore[n] - limit_production;
+            }
+            if (wmt_ore[n] + wmt_waste[n]) > limit_extraction {
+                cost_extraction += wmt_ore[n] + wmt_waste[n] - limit_extraction;
+            }
+            cost_rank += ((rank[n] as f64 / block_count[n] as f64) - (n as f64)).abs();
+            value_sum += value[n] as f64;
+            npv += (value[n] as f64) / (1.0 + 0.05 as f64).powi((1 + n).try_into().unwrap());
+            n += 1;
+        }
+
+        cost_lim_dmt
+            * (1.0 + cost_lim_ni)
+            * cost_sap_dmt
+            * (1.0 + cost_sap_ni)
+            * cost_rank
+            * (value_sum - npv)
+            * (1.0 + cost_production)
+            * (1.0 * cost_extraction)
     }
 
     fn initialize_graph(&mut self) -> Result<(), Box<dyn Error>> {
@@ -822,6 +896,7 @@ impl BlockModel {
             s_wmt_waste: None,
             s_value: None,
             schedule: None,
+            switch_assignment: false,
             timestamp: "".to_string(),
             year_lim: None,
             year_sap: None,
