@@ -906,7 +906,7 @@ impl BlockModel {
                         self.max_value = max_value;
                         self.min_value = min_value;
                         self.compute_target();
-                        let years = (self.year_lim.unwrap() + self.year_sap.unwrap()) as usize;
+                        let years = ((self.year_lim.unwrap() + self.year_sap.unwrap()) * 2.0) as usize;
                         self.s_block_count = Some(Arc::new(Mutex::new(vec![0; years])));
                         self.s_dmt_lim = Some(Arc::new(Mutex::new(vec![0.0; years])));
                         self.s_dmt_lim_ni = Some(Arc::new(Mutex::new(vec![0.0; years])));
