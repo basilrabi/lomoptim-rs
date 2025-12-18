@@ -18,6 +18,31 @@ use tokio_postgres::{
     types::{ToSql, Type},
 };
 
+enum Order {
+    Ascending,
+    Descending,
+}
+
+fn ordinal_ranks(input: Vec<f64>, order: Order) -> Vec<i64> {
+    if input.is_empty() {
+        return Vec::new();
+    }
+    let mut indexed_values: Vec<(usize, f64)> = input.iter().copied().enumerate().collect();
+    indexed_values.sort_by(|a, b| match order {
+        Order::Ascending => a.1.total_cmp(&b.1),
+        Order::Descending => b.1.total_cmp(&a.1),
+    });
+    let mut ranks = vec![0; input.len()];
+    let mut current_rank = 1;
+    for i in 0..indexed_values.len() {
+        if i > 0 && indexed_values[i].1 != indexed_values[i - 1].1 {
+            current_rank += 1;
+        }
+        ranks[indexed_values[i].0] = current_rank;
+    }
+    ranks
+}
+
 // A discrete volume of a mining block with an assumed homogeneous characteristic
 pub struct Block {
     // Primary key used in the database.
@@ -94,9 +119,6 @@ pub struct BlockModel {
 
     // Year wherein each block will be mined.
     schedule: Option<Arc<Mutex<Vec<usize>>>>,
-
-    // Prioritization of blocks is switched from highest grade to lowest grade.
-    switch_assignment: bool,
 
     // Time stamp of initialization
     timestamp: String,
@@ -450,9 +472,9 @@ impl BlockModel {
 
         let block_count = self.s_block_count.as_ref().unwrap().lock().unwrap();
         let dmt_lim = self.s_dmt_lim.as_ref().unwrap().lock().unwrap();
-        let dmt_lim_ni =self.s_dmt_lim_ni.as_ref().unwrap().lock().unwrap();
+        let dmt_lim_ni = self.s_dmt_lim_ni.as_ref().unwrap().lock().unwrap();
         let dmt_sap = self.s_dmt_sap.as_ref().unwrap().lock().unwrap();
-        let dmt_sap_ni =self.s_dmt_sap_ni.as_ref().unwrap().lock().unwrap();
+        let dmt_sap_ni = self.s_dmt_sap_ni.as_ref().unwrap().lock().unwrap();
         let rank = self.s_rank.as_ref().unwrap().lock().unwrap();
         let wmt_ore = self.s_wmt_ore.as_ref().unwrap().lock().unwrap();
         let wmt_waste = self.s_wmt_waste.as_ref().unwrap().lock().unwrap();
@@ -520,24 +542,54 @@ impl BlockModel {
     }
 
     fn get_mineable_blocks(&self, year: usize) -> Vec<usize> {
+        let dmt_lim_ni_running = self.s_dmt_lim_ni.as_ref().unwrap().lock().unwrap()[year - 1];
         let dmt_lim_running = self.s_dmt_lim.as_ref().unwrap().lock().unwrap()[year - 1];
         let dmt_lim_target = self.dmt_lim.unwrap();
+        let dmt_sap_ni_running = self.s_dmt_sap_ni.as_ref().unwrap().lock().unwrap()[year - 1];
         let dmt_sap_running = self.s_dmt_sap.as_ref().unwrap().lock().unwrap()[year - 1];
         let dmt_sap_target = self.dmt_sap.unwrap();
         let max_wmt_mined = self.config.max_mining.unwrap();
         let max_wmt_produced = self.config.max_production.unwrap();
+        let ni_lim_running = dmt_lim_ni_running / dmt_lim_running;
+        let ni_lim_target = self.ni_lim.unwrap();
+        let ni_sap_running = dmt_sap_ni_running / dmt_sap_running;
+        let ni_sap_target = self.ni_sap.unwrap();
         let moisture_lim = self.config.moisture_lim.unwrap();
         let moisture_sap = self.config.moisture_sap.unwrap();
         let recovery_sap = self.config.recovery_sap.unwrap();
         let wmt_running_production = self.s_wmt_ore.as_ref().unwrap().lock().unwrap()[year - 1];
         let wmt_running_waste = self.s_wmt_waste.as_ref().unwrap().lock().unwrap()[year - 1];
         let wmt_running_mining = wmt_running_production + wmt_running_waste;
-        let mut blocks: Vec<(usize, i64)> = self
+        let mut order_lim = Order::Ascending;
+        if ni_lim_running < ni_lim_target {
+            order_lim = Order::Descending;
+        }
+        let mut order_sap = Order::Ascending;
+        if ni_sap_running < ni_sap_target {
+            order_sap = Order::Descending;
+        }
+        let rank_ni_lim = self.rank_ni_lim(order_lim);
+        let rank_ni_sap = self.rank_ni_sap(order_sap);
+        let mut blocks: Vec<(usize, f64)> = self
             .ready_queue
             .iter()
-            .map(|x| (*x, self.blocks[*x].lock().unwrap().rank.unwrap()))
+            .zip(rank_ni_lim.iter())
+            .zip(rank_ni_sap.iter())
+            .map(|((x, lim_rank), sap_rank)| {
+                let block = self.blocks[*x].lock().unwrap();
+                let lim_weight = (((dmt_lim_target - dmt_lim_running) / dmt_lim_target)
+                    * (block.rank.unwrap() as f64))
+                    + ((dmt_lim_running / dmt_lim_target) * (*lim_rank as f64));
+                let sap_weight = (((dmt_sap_target - dmt_sap_running) / dmt_sap_target)
+                    * (block.rank.unwrap() as f64))
+                    + ((dmt_sap_running / dmt_sap_target) * (*sap_rank as f64));
+                let weight = ((block.dmt_ore_lim() * lim_weight)
+                    + (block.dmt_ore_sap(recovery_sap) * sap_weight))
+                    / (block.dmt_ore_lim() + block.dmt_ore_sap(recovery_sap));
+                (*x, weight)
+            })
             .collect();
-        blocks.sort_by_key(|k| k.1);
+        blocks.sort_by(|a, b| a.1.total_cmp(&b.1));
         let mut n = 0;
 
         // TODO: Assumed daily mining capacity.
@@ -635,6 +687,24 @@ impl BlockModel {
         } else {
             panic!("Block is not in ready set.");
         }
+    }
+
+    fn rank_ni_lim(&self, order: Order) -> Vec<i64> {
+        let ni = self
+            .ready_queue
+            .iter()
+            .map(|x| self.blocks[*x].lock().unwrap().ni_lim.unwrap())
+            .collect();
+        ordinal_ranks(ni, order)
+    }
+
+    fn rank_ni_sap(&self, order: Order) -> Vec<i64> {
+        let ni = self
+            .ready_queue
+            .iter()
+            .map(|x| self.blocks[*x].lock().unwrap().ni_sap.unwrap())
+            .collect();
+        ordinal_ranks(ni, order)
     }
 
     pub async fn connect(&mut self) -> Result<(), Box<dyn Error>> {
@@ -896,7 +966,6 @@ impl BlockModel {
             s_wmt_waste: None,
             s_value: None,
             schedule: None,
-            switch_assignment: false,
             timestamp: "".to_string(),
             year_lim: None,
             year_sap: None,
