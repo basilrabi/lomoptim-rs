@@ -1,4 +1,7 @@
-use crate::dinic::Dinic;
+use crate::{
+    dinic::Dinic,
+    utils::{Order, ordinal_ranks},
+};
 use chrono::Local;
 use dirs::config_dir;
 use gtk::Label;
@@ -17,31 +20,6 @@ use tokio_postgres::{
     binary_copy::BinaryCopyInWriter,
     types::{ToSql, Type},
 };
-
-enum Order {
-    Ascending,
-    Descending,
-}
-
-fn ordinal_ranks(input: Vec<f64>, order: Order) -> Vec<i64> {
-    if input.is_empty() {
-        return Vec::new();
-    }
-    let mut indexed_values: Vec<(usize, f64)> = input.iter().copied().enumerate().collect();
-    indexed_values.sort_by(|a, b| match order {
-        Order::Ascending => a.1.total_cmp(&b.1),
-        Order::Descending => b.1.total_cmp(&a.1),
-    });
-    let mut ranks = vec![0; input.len()];
-    let mut current_rank = 1;
-    for i in 0..indexed_values.len() {
-        if i > 0 && indexed_values[i].1 != indexed_values[i - 1].1 {
-            current_rank += 1;
-        }
-        ranks[indexed_values[i].0] = current_rank;
-    }
-    ranks
-}
 
 // A discrete volume of a mining block with an assumed homogeneous characteristic
 pub struct Block {
@@ -906,7 +884,8 @@ impl BlockModel {
                         self.max_value = max_value;
                         self.min_value = min_value;
                         self.compute_target();
-                        let years = ((self.year_lim.unwrap() + self.year_sap.unwrap()) * 2.0) as usize;
+                        let years =
+                            ((self.year_lim.unwrap() + self.year_sap.unwrap()) * 2.0) as usize;
                         self.s_block_count = Some(Arc::new(Mutex::new(vec![0; years])));
                         self.s_dmt_lim = Some(Arc::new(Mutex::new(vec![0.0; years])));
                         self.s_dmt_lim_ni = Some(Arc::new(Mutex::new(vec![0.0; years])));
