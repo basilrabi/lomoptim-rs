@@ -52,12 +52,12 @@ fn build_ui(app: &Application) {
         .vexpand(true)
         .spacing(12)
         .build();
-    let box_page_simulated_annealing = Box::builder()
+    let box_page_annual_scheduling = Box::builder()
         .orientation(Orientation::Vertical)
         .hexpand(true)
         .vexpand(true)
         .build();
-    let box_page_simulated_annealing_parameters = Box::builder()
+    let box_page_annual_scheduling_parameters = Box::builder()
         .orientation(Orientation::Horizontal)
         .hexpand(true)
         .vexpand(true)
@@ -96,7 +96,7 @@ fn build_ui(app: &Application) {
         .build();
     let buttoncontent_sa = ButtonContent::builder()
         .icon_name("task")
-        .label("Perform Simulated Annealing")
+        .label("Optimize Annual Schedule")
         .build();
     let db_box = ListBox::new();
     let db_host = EntryRow::builder().title("Database Hostname").build();
@@ -233,13 +233,13 @@ fn build_ui(app: &Application) {
     box_page_block_model.append(&button_ex);
     box_page_block_model_parameters.append(&db_box);
     box_page_block_model_parameters.append(&field_box);
-    box_page_simulated_annealing.append(&box_page_simulated_annealing_parameters);
-    box_page_simulated_annealing.append(&button_bm_sa);
-    box_page_simulated_annealing.append(&button_gd);
-    box_page_simulated_annealing.append(&button_sa);
-    box_page_simulated_annealing.append(&button_ex_sa);
-    box_page_simulated_annealing_parameters.append(&sa_box_l);
-    box_page_simulated_annealing_parameters.append(&sa_box_r);
+    box_page_annual_scheduling.append(&box_page_annual_scheduling_parameters);
+    box_page_annual_scheduling.append(&button_bm_sa);
+    box_page_annual_scheduling.append(&button_gd);
+    box_page_annual_scheduling.append(&button_sa);
+    box_page_annual_scheduling.append(&button_ex_sa);
+    box_page_annual_scheduling_parameters.append(&sa_box_l);
+    box_page_annual_scheduling_parameters.append(&sa_box_r);
     button_bm.set_child(Some(&buttoncontent_bm));
     button_bm.set_visible(false);
     button_bm_sa.set_child(Some(&buttoncontent_bm_sa));
@@ -305,9 +305,9 @@ fn build_ui(app: &Application) {
         "block",
     );
     view_stack.add_titled_with_icon(
-        &box_page_simulated_annealing,
+        &box_page_annual_scheduling,
         Some("page2"),
-        "Simulated Annealing",
+        "Schedule Annual",
         "sa",
     );
     view_stack.set_hexpand(true);
