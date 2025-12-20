@@ -120,7 +120,9 @@ pub struct Config {
     pub db_schema: Option<String>,       // Block model schema
     pub db_table: Option<String>,        // Block model table
     pub db_user: Option<String>,         // pg_user
-    pub db_value: Option<String>,        // PhP value of block
+    pub db_value_lim: Option<String>,    // PhP value of limonite portion of block
+    pub db_value_rck: Option<String>,    // PhP value of rock portion of block
+    pub db_value_sap: Option<String>,    // PhP value of saprolite portion of block
     pub inventory_lim_dmt: Option<f64>,  // Stockpiled limonite
     pub inventory_lim_ni: Option<f64>,   // Nickel content in percentage
     pub max_mining: Option<f64>,         // Annual extraction limit in wet metric tons
@@ -706,58 +708,71 @@ impl BlockModel {
         let local = Local::now();
         self.timestamp = local.format("%Y-%m-%d %H:%M:%S").to_string();
         if let Some(table) = &self.config.db_table {
-            if let Some(value_field) = &self.config.db_value {
-                if let Some(remaining) = &self.config.db_remaining {
-                    let _ = &self.drop_temporary_table(toast).await?;
-                    let mut sql = format!(
-                        "
-                        create table \"{}\".\"lomoptim_{}\" as
-                        select
-                            row_number() over(order by id) - 1 row_id,
-                            id::bigint,
-                            (({}) * 100)::bigint block_value,
-                            geom,
-                            geom_adjacent,
-                            bench
-                        from \"{}\".\"{}\"
-                        where {} > 0
-                        ",
-                        &self.get_schema(),
-                        whoami::username(),
-                        value_field,
-                        &self.get_schema(),
-                        table,
-                        remaining
-                    );
-                    toast.set_label("Creating temporary table...");
-                    let _query = client.execute(sql.as_str(), &[]).await?;
-                    _ = &self.index_table(toast, false).await?;
-                    sql = format!(
-                        "
-                        select
-                            id,
-                            row_id,
-                            block_value
-                        from \"{}\".\"lomoptim_{}\"
-                        order by id
-                        ",
-                        &self.get_schema(),
-                        whoami::username()
-                    );
-                    toast.set_label("Importing block data...");
-                    let rows = client.query(sql.as_str(), &[]).await?;
-                    for row in rows {
-                        let block =
-                            Block::new(row.get("id"), row.get("row_id"), row.get("block_value"));
-                        self.blocks.push(Arc::new(Mutex::new(block)));
+            if let Some(value_field_lim) = &self.config.db_value_lim {
+                if let Some(value_field_rck) = &self.config.db_value_rck {
+                    if let Some(value_field_sap) = &self.config.db_value_sap {
+                        if let Some(remaining) = &self.config.db_remaining {
+                            let _ = &self.drop_temporary_table(toast).await?;
+                            let mut sql = format!(
+                                "
+                                create table \"{}\".\"lomoptim_{}\" as
+                                select
+                                    row_number() over(order by id) - 1 row_id,
+                                    id::bigint,
+                                    (({} + ({}) + ({})) * 100)::bigint block_value,
+                                    geom,
+                                    geom_adjacent,
+                                    bench
+                                from \"{}\".\"{}\"
+                                where {} > 0
+                                ",
+                                &self.get_schema(),
+                                whoami::username(),
+                                value_field_lim,
+                                value_field_rck,
+                                value_field_sap,
+                                &self.get_schema(),
+                                table,
+                                remaining
+                            );
+                            toast.set_label("Creating temporary table...");
+                            let _query = client.execute(sql.as_str(), &[]).await?;
+                            _ = &self.index_table(toast, false).await?;
+                            sql = format!(
+                                "
+                                select
+                                    id,
+                                    row_id,
+                                    block_value
+                                from \"{}\".\"lomoptim_{}\"
+                                order by id
+                                ",
+                                &self.get_schema(),
+                                whoami::username()
+                            );
+                            toast.set_label("Importing block data...");
+                            let rows = client.query(sql.as_str(), &[]).await?;
+                            for row in rows {
+                                let block = Block::new(
+                                    row.get("id"),
+                                    row.get("row_id"),
+                                    row.get("block_value"),
+                                );
+                                self.blocks.push(Arc::new(Mutex::new(block)));
+                            }
+                            _ = &self.build_block_dependency(toast, false).await?;
+                            self.initialize_graph()
+                        } else {
+                            Err("Remaining field is empty.".into())
+                        }
+                    } else {
+                        Err("Saprolite value field is empty".into())
                     }
-                    _ = &self.build_block_dependency(toast, false).await?;
-                    self.initialize_graph()
                 } else {
-                    Err("Remaining field is empty.".into())
+                    Err("Rock value field is empty".into())
                 }
             } else {
-                Err("Value field is empty.".into())
+                Err("Limonite value field is empty.".into())
             }
         } else {
             Err("Table name is empty.".into())
@@ -770,7 +785,9 @@ impl BlockModel {
         let local = Local::now();
         let remaining = &self.config.db_remaining.as_ref().unwrap();
         let table = &self.config.db_table.as_ref().unwrap();
-        let value_field = &self.config.db_value.as_ref().unwrap();
+        let value_field_lim = &self.config.db_value_lim.as_ref().unwrap();
+        let value_field_rck = &self.config.db_value_rck.as_ref().unwrap();
+        let value_field_sap = &self.config.db_value_sap.as_ref().unwrap();
         self.timestamp = local.format("%Y-%m-%d %H:%M:%S").to_string();
         if let Some(ore_lim) = &self.config.db_ore_lim {
             if let Some(ore_sap) = &self.config.db_ore_sap {
@@ -789,7 +806,7 @@ impl BlockModel {
                             select
                                 row_number() over(order by bm.id) - 1 row_id,
                                 bm.id::bigint,
-                                (({}) * 100 / (dmt_lim + dmt_rck + dmt_sap))::bigint block_value,
+                                ((({}) + ({}) + ({})) * 100 )::bigint block_value,
                                 (({}) * dmt_lim)::double precision dmt_lim,
                                 (({}) * dmt_rck)::double precision dmt_rck,
                                 (({}) * dmt_sap)::double precision dmt_sap,
@@ -808,7 +825,9 @@ impl BlockModel {
                             ",
                             &self.get_schema(),
                             whoami::username(),
-                            value_field,
+                            value_field_lim,
+                            value_field_rck,
+                            value_field_sap,
                             remaining,
                             remaining,
                             remaining,
@@ -1054,11 +1073,27 @@ impl BlockModel {
         }
     }
 
-    pub fn set_db_value(&mut self, text: String) {
+    pub fn set_db_value_lim(&mut self, text: String) {
         if text.trim() != "" {
-            self.config.db_value = Some(text.trim().to_string());
+            self.config.db_value_lim = Some(text.trim().to_string());
         } else {
-            self.config.db_value = None;
+            self.config.db_value_lim = None;
+        }
+    }
+
+    pub fn set_db_value_rck(&mut self, text: String) {
+        if text.trim() != "" {
+            self.config.db_value_rck = Some(text.trim().to_string());
+        } else {
+            self.config.db_value_rck = None;
+        }
+    }
+
+    pub fn set_db_value_sap(&mut self, text: String) {
+        if text.trim() != "" {
+            self.config.db_value_sap = Some(text.trim().to_string());
+        } else {
+            self.config.db_value_sap = None;
         }
     }
 
@@ -1114,7 +1149,9 @@ impl Config {
             db_schema: None,
             db_table: None,
             db_user: None,
-            db_value: None,
+            db_value_lim: None,
+            db_value_rck: None,
+            db_value_sap: None,
             inventory_lim_dmt: None,
             inventory_lim_ni: None,
             max_mining: None,
@@ -1157,12 +1194,14 @@ pub async fn export_lom(
     toast.set_label("Creating export table...");
     _query = client.execute(sql.as_str(), &[]).await?;
     sql = format!(
-        "comment on table \"{}\".\"lomoptim_{}_{}\" is '{}: {}'",
+        "comment on table \"{}\".\"lomoptim_{}_{}\" is '{}\nLIM: {}\nRCK: {}\nSAP: {}'",
         bm.get_schema(),
         whoami::username(),
         bm.config.db_postfix.as_ref().unwrap(),
         bm.timestamp,
-        bm.config.db_value.as_ref().unwrap()
+        bm.config.db_value_lim.as_ref().unwrap(),
+        bm.config.db_value_rck.as_ref().unwrap(),
+        bm.config.db_value_sap.as_ref().unwrap()
     );
     _query = client.execute(sql.as_str(), &[]).await?;
     sql = format!(
@@ -1241,13 +1280,15 @@ pub async fn export_schedule(
     toast.set_label("Creating export table...");
     _query = client.execute(sql.as_str(), &[]).await?;
     sql = format!(
-        "comment on table \"{}\".\"lomoptim_{}_{}_{}\" is '{}: {}'",
+        "comment on table \"{}\".\"lomoptim_{}_{}_{}\" is '{}\nLIM: {}\nRCK: {}\nSAP: {}'",
         bm.get_schema(),
         whoami::username(),
         bm.config.db_postfix.as_ref().unwrap(),
         postfix,
         bm.timestamp,
-        bm.config.db_value.as_ref().unwrap()
+        bm.config.db_value_lim.as_ref().unwrap(),
+        bm.config.db_value_rck.as_ref().unwrap(),
+        bm.config.db_value_sap.as_ref().unwrap()
     );
     _query = client.execute(sql.as_str(), &[]).await?;
     sql = format!(

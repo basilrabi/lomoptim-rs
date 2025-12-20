@@ -128,9 +128,17 @@ fn build_ui(app: &Application) {
     let db_schema = EntryRow::builder().title("Schema Name").build();
     let db_table = EntryRow::builder().title("Table Name").build();
     let db_user = EntryRow::builder().title("Database User").build();
-    let db_value = EntryRow::builder()
-        .title("Block Value Field")
-        .tooltip_text("Float8 expression: estimated value of block in PhP")
+    let db_value_lim = EntryRow::builder()
+        .title("Limonite Value Field")
+        .tooltip_text("Float8 expression: estimated value of limonite portion in PhP")
+        .build();
+    let db_value_rck = EntryRow::builder()
+        .title("Rock Value Field")
+        .tooltip_text("Float8 expression: estimated value of rock portion in PhP.")
+        .build();
+    let db_value_sap = EntryRow::builder()
+        .title("Saprolite Value Field")
+        .tooltip_text("Float8 expression: estimated value of saprolite portion in PhP")
         .build();
     let display = Display::default().unwrap();
     let field_box = ListBox::new();
@@ -251,15 +259,17 @@ fn build_ui(app: &Application) {
     db_box.append(&db_name);
     db_box.append(&db_schema);
     db_box.append(&db_table);
+    db_box.append(&db_postfix);
     db_box.set_hexpand(true);
     db_box.set_size_request(330, -1);
     db_box.set_vexpand(true);
     field_box.append(&db_remaining);
-    field_box.append(&db_value);
+    field_box.append(&db_value_lim);
+    field_box.append(&db_value_sap);
+    field_box.append(&db_value_rck);
     field_box.append(&db_rank);
     field_box.append(&db_ore_lim);
     field_box.append(&db_ore_sap);
-    field_box.append(&db_postfix);
     field_box.set_hexpand(true);
     field_box.set_size_request(460, -1);
     field_box.set_vexpand(true);
@@ -319,7 +329,9 @@ fn build_ui(app: &Application) {
             db_schema.set_text(&json.db_schema.unwrap_or_else(|| "".to_string()));
             db_table.set_text(&json.db_table.unwrap_or_else(|| "".to_string()));
             db_user.set_text(&json.db_user.unwrap_or_else(|| "".to_string()));
-            db_value.set_text(&json.db_value.unwrap_or_else(|| "".to_string()));
+            db_value_lim.set_text(&json.db_value_lim.unwrap_or_else(|| "".to_string()));
+            db_value_rck.set_text(&json.db_value_rck.unwrap_or_else(|| "".to_string()));
+            db_value_sap.set_text(&json.db_value_sap.unwrap_or_else(|| "".to_string()));
             if let Some(value) = json.inventory_lim_dmt {
                 sa_inventory_lim_dmt.set_value(value);
             }
@@ -379,7 +391,11 @@ fn build_ui(app: &Application) {
         #[weak]
         db_table,
         #[weak]
-        db_value,
+        db_value_lim,
+        #[weak]
+        db_value_rck,
+        #[weak]
+        db_value_sap,
         #[weak]
         sa_inventory_lim_dmt,
         #[weak]
@@ -409,7 +425,9 @@ fn build_ui(app: &Application) {
             db_remaining.set_editable(false);
             db_schema.set_editable(false);
             db_table.set_editable(false);
-            db_value.set_editable(false);
+            db_value_lim.set_editable(false);
+            db_value_rck.set_editable(false);
+            db_value_sap.set_editable(false);
             let bm_clone = Arc::clone(&block_model);
             {
                 let mut bm = bm_clone.lock().unwrap();
@@ -421,7 +439,9 @@ fn build_ui(app: &Application) {
                 bm.set_db_remaining(db_remaining.text().to_string());
                 bm.set_db_schema(db_schema.text().to_string());
                 bm.set_db_table(db_table.text().to_string());
-                bm.set_db_value(db_value.text().to_string());
+                bm.set_db_value_lim(db_value_lim.text().to_string());
+                bm.set_db_value_rck(db_value_rck.text().to_string());
+                bm.set_db_value_sap(db_value_sap.text().to_string());
                 bm.set_inventory_lim_dmt(sa_inventory_lim_dmt.value());
                 bm.set_inventory_lim_ni(sa_inventory_lim_ni.value());
                 bm.set_max_mining(sa_max_mining.value());
@@ -457,7 +477,9 @@ fn build_ui(app: &Application) {
                         db_remaining.set_editable(true);
                         db_schema.set_editable(true);
                         db_table.set_editable(true);
-                        db_value.set_editable(true);
+                        db_value_lim.set_editable(true);
+                        db_value_rck.set_editable(true);
+                        db_value_sap.set_editable(true);
                         toast_overlay.dismiss_all();
                         toast_overlay.add_toast(Toast::new("Block Model initialized."));
                     }
@@ -467,7 +489,9 @@ fn build_ui(app: &Application) {
                         db_remaining.set_editable(true);
                         db_schema.set_editable(true);
                         db_table.set_editable(true);
-                        db_value.set_editable(true);
+                        db_value_lim.set_editable(true);
+                        db_value_rck.set_editable(true);
+                        db_value_sap.set_editable(true);
                         toast_overlay.dismiss_all();
                         if let Some(source) = e.source() {
                             toast_overlay.add_toast(Toast::new(
@@ -511,7 +535,11 @@ fn build_ui(app: &Application) {
         #[weak]
         db_table,
         #[weak]
-        db_value,
+        db_value_lim,
+        #[weak]
+        db_value_rck,
+        #[weak]
+        db_value_sap,
         #[weak]
         toast_overlay,
         #[weak]
@@ -528,7 +556,9 @@ fn build_ui(app: &Application) {
             db_remaining.set_editable(false);
             db_schema.set_editable(false);
             db_table.set_editable(false);
-            db_value.set_editable(false);
+            db_value_lim.set_editable(false);
+            db_value_rck.set_editable(false);
+            db_value_sap.set_editable(false);
             let bm_clone = Arc::clone(&block_model_clone_d);
             {
                 let mut bm = bm_clone.lock().unwrap();
@@ -540,7 +570,9 @@ fn build_ui(app: &Application) {
                 bm.set_db_remaining(db_remaining.text().to_string());
                 bm.set_db_schema(db_schema.text().to_string());
                 bm.set_db_table(db_table.text().to_string());
-                bm.set_db_value(db_value.text().to_string());
+                bm.set_db_value_lim(db_value_lim.text().to_string());
+                bm.set_db_value_rck(db_value_rck.text().to_string());
+                bm.set_db_value_sap(db_value_sap.text().to_string());
                 let _ = bm.save_config().expect("Config not saved.");
             }
             let spinner = Spinner::new();
@@ -579,7 +611,9 @@ fn build_ui(app: &Application) {
                         db_remaining.set_editable(true);
                         db_schema.set_editable(true);
                         db_table.set_editable(true);
-                        db_value.set_editable(true);
+                        db_value_lim.set_editable(true);
+                        db_value_rck.set_editable(true);
+                        db_value_sap.set_editable(true);
                         toast_overlay.dismiss_all();
                         if let Some(source) = e.source() {
                             toast_overlay.add_toast(Toast::new(
@@ -633,7 +667,11 @@ fn build_ui(app: &Application) {
         #[weak]
         db_user,
         #[weak]
-        db_value,
+        db_value_lim,
+        #[weak]
+        db_value_rck,
+        #[weak]
+        db_value_sap,
         #[weak]
         sa_inventory_lim_dmt,
         #[weak]
@@ -674,7 +712,9 @@ fn build_ui(app: &Application) {
                 bm.set_db_schema(db_schema.text().to_string());
                 bm.set_db_table(db_table.text().to_string());
                 bm.set_db_user(db_user.text().to_string());
-                bm.set_db_value(db_value.text().to_string());
+                bm.set_db_value_lim(db_value_lim.text().to_string());
+                bm.set_db_value_rck(db_value_rck.text().to_string());
+                bm.set_db_value_sap(db_value_sap.text().to_string());
                 bm.set_inventory_lim_dmt(sa_inventory_lim_dmt.value());
                 bm.set_inventory_lim_ni(sa_inventory_lim_ni.value());
                 bm.set_max_mining(sa_max_mining.value());
