@@ -593,16 +593,22 @@ impl BlockModel {
             .zip(rank_ni_lim.iter())
             .zip(rank_ni_sap.iter())
             .map(|((x, lim_rank), sap_rank)| {
+                let mut lim_c = dmt_lim_running / dmt_lim_target;
+                let mut sap_c = dmt_sap_running / dmt_sap_target;
                 let block = self.blocks[*x].lock().unwrap();
-                let lim_weight = (((dmt_lim_target - dmt_lim_running) / dmt_lim_target)
-                    * (block.rank.unwrap() as f64))
-                    + ((dmt_lim_running / dmt_lim_target) * (*lim_rank as f64));
-                let sap_weight = (((dmt_sap_target - dmt_sap_running) / dmt_sap_target)
-                    * (block.rank.unwrap() as f64))
+                let lim_w = (dmt_lim_target - dmt_lim_running) / dmt_lim_target;
+                let lim_weight =
+                    (lim_w * (block.rank.unwrap() as f64)) + (lim_c * (*lim_rank as f64));
+                let sap_w = (dmt_sap_target - dmt_sap_running) / dmt_sap_target;
+                let sap_weight = (sap_w * (block.rank.unwrap() as f64))
                     + ((dmt_sap_running / dmt_sap_target) * (*sap_rank as f64));
-                let weight = ((block.dmt_ore_lim() * lim_weight)
-                    + (block.dmt_ore_sap(recovery_sap) * sap_weight))
-                    / (block.dmt_ore_lim() + block.dmt_ore_sap(recovery_sap));
+                if lim_c >= 1.0 {
+                    lim_c = 0.0;
+                }
+                if sap_c >= 1.0 {
+                    sap_c = 0.0;
+                }
+                let weight = ((lim_c * lim_weight) + (sap_c * sap_weight)) / (lim_c + sap_c);
                 (*x, weight)
             })
             .collect();
