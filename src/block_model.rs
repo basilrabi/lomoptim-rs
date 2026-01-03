@@ -25,13 +25,20 @@ use tokio_postgres::{
 pub struct Block {
     // Primary key used in the database.
     id: i64,
-    row_id: usize,
+    pub row_id: usize,
 
     // Blocks which are required to be excavated first to have a valid mining sequence.
     dependencies: Vec<Weak<Mutex<Block>>>,
 
     // Blocks which may be exposed once Self is excavated.
     dependents: Vec<Weak<Mutex<Block>>>,
+
+    // Aggregated characteristics of the tree using this block as parent
+    agg_ni_lim: Option<f64>,
+    agg_ni_sap: Option<f64>,
+
+    // Decendants of this block
+    descendants: Vec<Weak<Mutex<Block>>>,
 
     // Dry weights of each rock type in the block.
     dmt_lim: Option<f64>,
@@ -151,12 +158,42 @@ impl Block {
         }
     }
 
+    pub fn get_descendants(&self) -> HashSet<usize> {
+        let mut descendants = HashSet::from([self.row_id]);
+        for block in &self.descendants {
+            let dep_up = block.upgrade().unwrap();
+            let dep = dep_up.lock().unwrap();
+            descendants.extend(dep.get_descendants());
+        }
+        descendants
+    }
+
+    pub fn init_agg(&mut self, sap_recovery: f64) {
+        let mut dmt_lim = self.dmt_ore_lim();
+        let mut dmt_lim_ni = self.dmt_ore_lim() * self.ni_lim.unwrap();
+        let mut dmt_sap = self.dmt_ore_sap(sap_recovery);
+        let mut dmt_sap_ni = self.dmt_ore_sap(sap_recovery) * self.ni_sap.unwrap();
+        for w_block in &self.descendants {
+            let m_block = w_block.upgrade().unwrap();
+            let block = m_block.lock().unwrap();
+            dmt_lim += block.dmt_ore_lim();
+            dmt_lim_ni += block.dmt_ore_lim() * block.ni_lim.unwrap();
+            dmt_sap += block.dmt_ore_sap(sap_recovery);
+            dmt_sap_ni += block.dmt_ore_sap(sap_recovery) * block.ni_sap.unwrap();
+        }
+        self.agg_ni_lim = Some(dmt_lim_ni / dmt_lim);
+        self.agg_ni_sap = Some(dmt_sap_ni / dmt_sap);
+    }
+
     pub fn new(id: i64, row_id: i64, value: i64) -> Block {
         Block {
             id: id,
             row_id: row_id as usize,
+            descendants: Vec::new(),
             dependencies: Vec::new(),
             dependents: Vec::new(),
+            agg_ni_lim: None,
+            agg_ni_sap: None,
             dmt_lim: None,
             dmt_rck: None,
             dmt_sap: None,
@@ -673,7 +710,7 @@ impl BlockModel {
         let ni = self
             .ready_queue
             .iter()
-            .map(|x| self.blocks[*x].lock().unwrap().ni_lim.unwrap())
+            .map(|x| self.blocks[*x].lock().unwrap().agg_ni_lim.unwrap())
             .collect();
         ordinal_ranks(ni, order)
     }
@@ -682,7 +719,7 @@ impl BlockModel {
         let ni = self
             .ready_queue
             .iter()
-            .map(|x| self.blocks[*x].lock().unwrap().ni_sap.unwrap())
+            .map(|x| self.blocks[*x].lock().unwrap().agg_ni_sap.unwrap())
             .collect();
         ordinal_ranks(ni, order)
     }
@@ -899,6 +936,19 @@ impl BlockModel {
                             self.blocks.push(Arc::new(Mutex::new(block)));
                         }
                         _ = &self.build_block_dependency(toast, true).await?;
+                        let recovery_sap = self.config.recovery_sap.unwrap();
+                        for c_block in &self.blocks {
+                            let a_block = Arc::clone(c_block);
+                            let mut block = a_block.lock().unwrap();
+                            let family = block.get_descendants();
+                            for member_id in family {
+                                if member_id != block.row_id {
+                                    let member = Arc::clone(&self.blocks[member_id]);
+                                    block.descendants.push(Arc::downgrade(&member));
+                                }
+                            }
+                            block.init_agg(recovery_sap);
+                        }
                         self.max_rank = max_rank;
                         self.max_value = max_value;
                         self.min_value = min_value;
