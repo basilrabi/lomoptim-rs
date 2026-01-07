@@ -135,6 +135,7 @@ pub struct Config {
     pub max_mining: Option<f64>,         // Annual extraction limit in wet metric tons
     pub max_production: Option<f64>,     // Annual production limit in wet metric tons
     pub moisture_lim: Option<f64>,       // Moisture percentage of limonite
+    pub moisture_rck: Option<f64>,       // Moisture percentage of rock
     pub moisture_sap: Option<f64>,       // Moisture percentage of saprolite
     pub recovery_sap: Option<f64>,       // Saleable portion of extracted saprolite
     pub sales_lim: Option<f64>,          // Annual sales target for limonite in WMT
@@ -223,9 +224,14 @@ impl Block {
         }
     }
 
-    pub fn wmt_waste(&self, moisture_lim: f64, moisture_sap: f64, recovery_sap: f64) -> f64 {
-        // TODO: Hard-coded rock moisture for now.
-        let mut wmt = self.dmt_rck.unwrap() * 100.0 / (100.0 - 17.14);
+    pub fn wmt_waste(
+        &self,
+        moisture_lim: f64,
+        moisture_rck: f64,
+        moisture_sap: f64,
+        recovery_sap: f64,
+    ) -> f64 {
+        let mut wmt = self.dmt_rck.unwrap() * 100.0 / (100.0 - moisture_rck);
         if !self.ore_lim {
             wmt += 100.0 * self.dmt_lim.unwrap() / (100.0 - moisture_lim);
         } else {
@@ -533,6 +539,7 @@ impl BlockModel {
         let ni_sap_running = dmt_sap_ni_running / dmt_sap_running;
         let ni_sap_target = self.ni_sap.unwrap();
         let moisture_lim = self.config.moisture_lim.unwrap();
+        let moisture_rck = self.config.moisture_rck.unwrap();
         let moisture_sap = self.config.moisture_sap.unwrap();
         let recovery_sap = self.config.recovery_sap.unwrap();
         let wmt_running_production = self.s_wmt_ore.as_ref().unwrap().lock().unwrap()[year - 1];
@@ -592,7 +599,7 @@ impl BlockModel {
             wmt_produced += bm_block.wmt_ore_lim(moisture_lim);
             wmt_produced += bm_block.wmt_ore_sap(moisture_sap, recovery_sap);
             wmt_mined += wmt_produced;
-            wmt_mined += bm_block.wmt_waste(moisture_lim, moisture_sap, recovery_sap);
+            wmt_mined += bm_block.wmt_waste(moisture_lim, moisture_rck, moisture_sap, recovery_sap);
             if wmt_mined > capacity
                 || (wmt_running_production + wmt_produced) > max_wmt_produced
                 || (wmt_running_mining + wmt_mined) > max_wmt_mined
@@ -623,6 +630,7 @@ impl BlockModel {
         let mut schedule = c_schedule.lock().unwrap();
         schedule[block] = year;
         let moisture_lim = self.config.moisture_lim.unwrap();
+        let moisture_rck = self.config.moisture_rck.unwrap();
         let moisture_sap = self.config.moisture_sap.unwrap();
         let recovery_sap = self.config.recovery_sap.unwrap();
         let mut block_count = self.s_block_count.as_ref().unwrap().lock().unwrap();
@@ -643,7 +651,8 @@ impl BlockModel {
         rank_sum[year - 1] += bm_block.rank.unwrap();
         wmt_ore[year - 1] +=
             bm_block.wmt_ore_lim(moisture_lim) + bm_block.wmt_ore_sap(moisture_sap, recovery_sap);
-        wmt_waste[year - 1] += bm_block.wmt_waste(moisture_lim, moisture_sap, recovery_sap);
+        wmt_waste[year - 1] +=
+            bm_block.wmt_waste(moisture_lim, moisture_rck, moisture_sap, recovery_sap);
         value[year - 1] += bm_block.value.unwrap();
         if self.ready_set.remove(&block) {
             if let Some(pos) = self.ready_queue.iter().position(|&i| i == block) {
@@ -813,6 +822,9 @@ impl BlockModel {
                                 row_number() over(order by bm.id) - 1 row_id,
                                 bm.id::bigint,
                                 ((({}) + ({}) + ({})) * 100 )::bigint block_value,
+                                {} value_lim,
+                                {} value_rck,
+                                {} value_sap,
                                 (({}) * dmt_lim)::double precision dmt_lim,
                                 (({}) * dmt_rck)::double precision dmt_rck,
                                 (({}) * dmt_sap)::double precision dmt_sap,
@@ -830,6 +842,9 @@ impl BlockModel {
                             where bm.id = lom.id
                             ",
                             temp_table,
+                            value_field_lim,
+                            value_field_rck,
+                            value_field_sap,
                             value_field_lim,
                             value_field_rck,
                             value_field_sap,
@@ -1174,6 +1189,7 @@ impl Config {
             max_mining: None,
             max_production: None,
             moisture_lim: None,
+            moisture_rck: Some(17.14), // TODO: hard-code rck moisture for now
             moisture_sap: None,
             recovery_sap: None,
             sales_lim: None,
@@ -1280,6 +1296,9 @@ pub async fn export_schedule(
         db_postfix,
         postfix
     );
+    let moisture_lim = bm.config.moisture_lim.as_ref().unwrap();
+    let moisture_rck = bm.config.moisture_rck.as_ref().unwrap();
+    let moisture_sap = bm.config.moisture_sap.as_ref().unwrap();
     let recovery_sap = bm.config.recovery_sap.as_ref().unwrap();
     let table_annual = format!(
         "\"{}\".\"lomoptim_{}_{}_{}_annual\"",
@@ -1363,7 +1382,9 @@ pub async fn export_schedule(
         select
             bm.id,
             sa.year,
-            block_value::float8 / 100 php,
+            value_lim php_lim,
+            value_rck php_rck,
+            value_sap php_sap,
             case
                 when bm.ore_lim then dmt_lim * recovery_lim
                 else 0
@@ -1380,8 +1401,24 @@ pub async fn export_schedule(
                 when bm.ore_sap then dmt_sap * (1 - {})
                 else dmt_sap
             end dmt_waste_sap,
-            dmt_rck  dmt_waste_rck,
-            (block_value::float8 / 100) / (dmt_lim + dmt_sap + dmt_rck) php_per_dmt_extracted,
+            dmt_rck dmt_waste_rck,
+            case
+                when (dmt_lim + dmt_rck + dmt_sap) > 0 then
+                    (value_lim + value_rck + value_sap) / (dmt_lim + dmt_rck + dmt_sap)
+                else 0
+            end php_per_dmt_extracted,
+            case
+                when dmt_lim > 0 then value_lim / dmt_lim
+                else 0
+            end php_per_dmt_lim_extracted,
+            case
+                when dmt_rck > 0 then value_rck / dmt_rck
+                else 0
+            end php_per_dmt_rck_extracted,
+            case
+                when dmt_sap > 0 then value_sap / dmt_sap
+                else 0
+            end php_per_dmt_sap_extracted,
             bm.lim_ni,
             bm.sap_ni
         from {} bm,
@@ -1403,6 +1440,9 @@ pub async fn export_schedule(
         idx_prefix, table_details
     );
     _query = client.execute(sql.as_str(), &[]).await?;
+    toast.set_label("Performing vacuum analyze...");
+    sql = format!("vacuum analyze {}", table_details);
+    _query = client.execute(sql.as_str(), &[]).await?;
     toast.set_label("Clearing schedule...");
     sql = format!("drop table if exists {}", table_sched);
     _query = client.execute(sql.as_str(), &[]).await?;
@@ -1415,19 +1455,32 @@ pub async fn export_schedule(
         create table {} as
         select
             year,
-            sum(php) php,
+            sum(php_lim) php_lim,
+            sum(php_rck) php_rck,
+            sum(php_sap) php_sap,
             sum(dmt_ore_lim) dmt_ore_lim,
             sum(dmt_ore_sap) dmt_ore_sap,
             sum(dmt_waste_lim) dmt_waste_lim,
             sum(dmt_waste_sap) dmt_waste_sap,
             sum(dmt_waste_rck) dmt_waste_rck,
+            sum(dmt_ore_lim) * 100 / (100 - {}) wmt_ore_lim,
+            sum(dmt_ore_sap) * 100 / (100 - {}) wmt_ore_sap,
+            sum(dmt_waste_lim) * 100 / (100 - {}) wmt_waste_lim,
+            sum(dmt_waste_rck) * 100 / (100 - {}) wmt_waste_rck,
+            sum(dmt_waste_sap) * 100 / (199 - {}) wmt_waste_sap,
             sum(dmt_ore_lim * lim_ni) / sum(dmt_ore_lim) lim_ni,
             sum(dmt_ore_sap * sap_ni) / sum(dmt_ore_sap) sap_ni
         from {}
         group by year
         order by year
         ",
-        table_annual, table_details
+        table_annual,
+        moisture_lim,
+        moisture_sap,
+        moisture_lim,
+        moisture_rck,
+        moisture_sap,
+        table_details
     );
     _query = client.execute(sql.as_str(), &[]).await?;
     Ok(())
