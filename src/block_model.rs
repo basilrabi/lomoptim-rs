@@ -1205,44 +1205,34 @@ pub async fn export_lom(
     let bm = model.lock().unwrap();
     let client = bm.db_client.as_ref().unwrap();
     let graph = bm.graph.as_ref().unwrap();
-    toast.set_label("Clearing export table...");
-    let mut sql = format!(
-        "drop table if exists \"{}\".\"lomoptim_{}_{}\"",
+    let table = format!(
+        "\"{}\".\"lomoptim_{}_{}\"",
         bm.get_schema(),
         whoami::username(),
         bm.config.db_postfix.as_ref().unwrap()
     );
+    toast.set_label("Clearing export table...");
+    let mut sql = format!("drop table if exists {}", table);
     let mut _query = client.execute(sql.as_str(), &[]).await?;
     sql = format!(
         "
-        create table \"{}\".\"lomoptim_{}_{}\" (
+        create table {} (
             id bigint primary key,
             value double precision
         )
         ",
-        bm.get_schema(),
-        whoami::username(),
-        bm.config.db_postfix.as_ref().unwrap()
+        table
     );
     toast.set_label("Creating export table...");
     _query = client.execute(sql.as_str(), &[]).await?;
     sql = format!(
-        "comment on table \"{}\".\"lomoptim_{}_{}\" is '{}\nLIM: {}\nRCK: {}\nSAP: {}'",
-        bm.get_schema(),
-        whoami::username(),
-        bm.config.db_postfix.as_ref().unwrap(),
+        "comment on table {} is '{}\n{}'",
+        table,
         bm.timestamp,
-        bm.config.db_value_lim.as_ref().unwrap(),
-        bm.config.db_value_rck.as_ref().unwrap(),
-        bm.config.db_value_sap.as_ref().unwrap()
+        to_string_pretty(&bm.config)?
     );
     _query = client.execute(sql.as_str(), &[]).await?;
-    sql = format!(
-        "copy \"{}\".\"lomoptim_{}_{}\" (id, value) from stdin binary",
-        bm.get_schema(),
-        whoami::username(),
-        bm.config.db_postfix.as_ref().unwrap()
-    );
+    sql = format!("copy {} (id, value) from stdin binary", table);
     toast.set_label("Exporting Life of Mine...");
     let graph_clone = Arc::clone(graph);
     let block_len = bm.blocks.len();
@@ -1272,12 +1262,7 @@ pub async fn export_lom(
         writer.as_mut().write(&[id, value]).await?;
     }
     writer.as_mut().finish().await?;
-    sql = format!(
-        "vacuum analyze \"{}\".\"lomoptim_{}_{}\"",
-        bm.get_schema(),
-        whoami::username(),
-        bm.config.db_postfix.as_ref().unwrap()
-    );
+    sql = format!("vacuum analyze {}", table);
     _query = client.execute(sql.as_str(), &[]).await?;
     Ok(())
 }
@@ -1339,15 +1324,6 @@ pub async fn export_schedule(
         table_sched
     );
     toast.set_label("Creating export table...");
-    _query = client.execute(sql.as_str(), &[]).await?;
-    sql = format!(
-        "comment on table {} is '{}\nLIM: {}\nRCK: {}\nSAP: {}'",
-        table_sched,
-        bm.timestamp,
-        bm.config.db_value_lim.as_ref().unwrap(),
-        bm.config.db_value_rck.as_ref().unwrap(),
-        bm.config.db_value_sap.as_ref().unwrap()
-    );
     _query = client.execute(sql.as_str(), &[]).await?;
     sql = format!("copy {} (id, year) from stdin binary", table_sched);
     toast.set_label("Exporting schedule...");
@@ -1428,6 +1404,13 @@ pub async fn export_schedule(
         table_details, recovery_sap, recovery_sap, table_val, table_sched
     );
     _query = client.execute(sql.as_str(), &[]).await?;
+    sql = format!(
+        "comment on table {} is '{}\n{}'",
+        table_details,
+        bm.timestamp,
+        to_string_pretty(&bm.config)?
+    );
+    _query = client.execute(sql.as_str(), &[]).await?;
     toast.set_label("Creating unique index for schedule details (id)...");
     sql = format!(
         "create unique index \"{}_idx\" on {} (id)",
@@ -1481,6 +1464,13 @@ pub async fn export_schedule(
         moisture_rck,
         moisture_sap,
         table_details
+    );
+    _query = client.execute(sql.as_str(), &[]).await?;
+    sql = format!(
+        "comment on table {} is '{}\n{}'",
+        table_annual,
+        bm.timestamp,
+        to_string_pretty(&bm.config)?
     );
     _query = client.execute(sql.as_str(), &[]).await?;
     Ok(())
